@@ -40,6 +40,9 @@ canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:
 .pill:hover,.pill:focus-visible{opacity:1}
 .pill:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .pill b{font-weight:600}
+/* Embedded (e.g. the SillyTavern banner): no controls, transparent so the host's colour shows through. */
+html.embed,html.embed body{background:transparent;color-scheme:normal}
+html.embed .pills,html.embed .hint{display:none}
 .pill[aria-pressed=false]{opacity:.5}
 @media (max-width:520px){.hint{left:16px;transform:none}}
 </style>
@@ -96,8 +99,15 @@ const TYPE_RAMP = [".,'", "ocv:", "nuaeo", "XHMWN8"];
 const OVERSTRIKE = ['MW', '#/', 'XO', '8=', '@#', 'NZ', 'HI', 'W='];
 // Braille-style dot order is irrelevant here; these are just the 2×4 positions.
 const DOT_ROWS = 4;
+// Embedded in another page (?embed): no controls, no storage, a transparent background, and colours
+// handed in by the host through window.asciiBirds.
+const QS = new URLSearchParams(location.search);
+const EMBED = QS.has('embed');
+if (EMBED) document.documentElement.classList.add('embed');
+let themeOverride = null, hostPaused = false;
 let style = 0;
-try { const v = parseInt(localStorage.getItem('ascii-birds-style'), 10); if (v >= 0 && v < STYLES.length) style = v; } catch {}
+if (EMBED) style = Math.min(STYLES.length - 1, Math.max(0, parseInt(QS.get('style'), 10) || 0));
+else try { const v = parseInt(localStorage.getItem('ascii-birds-style'), 10); if (v >= 0 && v < STYLES.length) style = v; } catch {}
 
 let W = 0, H = 0, dpr = 1, cw = 8, ch = 12, cols = 0, rows = 0, U = 40, U0 = 40;
 let birds = [], styles = [], bg = '#f7f6f3', simT = 0;
@@ -115,8 +125,12 @@ let wake = [], fu = new Float32Array(0), fv = new Float32Array(0);
 const inkc = document.createElement('canvas'), ik = inkc.getContext('2d');
 const washc = document.createElement('canvas'), wx = washc.getContext('2d');
 const fieldc = document.createElement('canvas'), fx = fieldc.getContext('2d');
-try { paperOn = localStorage.getItem('ascii-birds-paper') !== '0'; } catch {}
-const pickPreset = () => { P = location.hash === '#large' ? PRESETS.large : PRESETS.dense; };
+if (EMBED) paperOn = QS.get('paper') !== '0';
+else try { paperOn = localStorage.getItem('ascii-birds-paper') !== '0'; } catch {}
+const pickPreset = () => {
+  P = location.hash === '#large' ? PRESETS.large : PRESETS.dense;
+  if (EMBED) P = { ...P, nmin: 8, area: Math.round(P.area * 0.7) };
+};
 const ptr = { x: 0, y: 0, active: false };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -129,14 +143,36 @@ function hash(a, b) {
 }
 
 function isDark() {
+  if (themeOverride) return themeOverride.dark;
   const t = document.documentElement.dataset.theme;
   return t ? t === 'dark' : darkQ.matches;
+}
+
+// Host colours arrive as CSS colour strings; keep the RGB and decide light or dark from them.
+function parseRGB(css) {
+  const m = String(css || '').match(/rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,\s/]+([\d.]+%?))?/i);
+  if (m) return { rgb: [+m[1], +m[2], +m[3]].map(Math.round), a: m[4] === undefined ? 1 : parseFloat(m[4]) / (m[4].endsWith('%') ? 100 : 1) };
+  const h = String(css || '').trim().match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+  if (h) { const x = h[1].length === 3 ? h[1].replace(/./g, c => c + c) : h[1]; return { rgb: [0, 2, 4].map(i => parseInt(x.slice(i, i + 2), 16)), a: 1 }; }
+  return null;
+}
+const lum = ([r, g, b]) => (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+function setTheme(t) {
+  const bgc0 = t && parseRGB(t.bg), ink0 = t && parseRGB(t.ink);
+  if (!ink0) themeOverride = null;
+  else {
+    // A see-through tint reads as light or dark by its text colour; a solid one by itself.
+    const dark = bgc0 && bgc0.a > 0.35 ? lum(bgc0.rgb) < 0.5 : lum(ink0.rgb) > 0.5;
+    themeOverride = { dark, ink: ink0.rgb, paper: bgc0 ? bgc0.rgb : (dark ? [10, 10, 11] : [248, 248, 246]) };
+  }
+  palette(); paintPaper(); render();
 }
 function palette() {
   const dark = isDark();
   bg = dark ? '#0a0a0b' : '#f8f8f6';
-  const ink = dark ? [235, 232, 225] : [35, 35, 35];
-  const paper = dark ? [10, 10, 11] : [248, 248, 246];
+  let ink = dark ? [235, 232, 225] : [35, 35, 35];
+  let paper = dark ? [10, 10, 11] : [248, 248, 246];
+  if (themeOverride) { ink = themeOverride.ink; paper = themeOverride.paper; bg = `rgb(${paper.join(',')})`; }
   const ic = ink.join(',');
   inkRGB = ic;
   fieldDirty = true;
@@ -204,7 +240,7 @@ function spawnFar() {
   const groups = W < 600 ? 3 : 4;
   leads = [];
   for (let g = 0; g < groups; g++) leads.push({ p1: rnd(0, TAU), p2: rnd(0, TAU), w1: rnd(0.025, 0.05), w2: rnd(0.03, 0.06) });
-  const n = Math.round(clamp((W * H) / 8000, 30, 120));
+  const n = Math.round(clamp((W * H) / 8000, EMBED ? 8 : 30, 120));
   far = [];
   for (let i = 0; i < n; i++) {
     const g = i % groups, a = Math.random() * TAU, r = Math.sqrt(Math.random());
@@ -220,8 +256,8 @@ function spawnFar() {
 function paintPaper() {
   bgc.width = cv.width; bgc.height = cv.height;
   bx.setTransform(1, 0, 0, 1, 0, 0);
-  bx.fillStyle = bg;
-  bx.fillRect(0, 0, bgc.width, bgc.height);
+  if (EMBED) bx.clearRect(0, 0, bgc.width, bgc.height);
+  else { bx.fillStyle = bg; bx.fillRect(0, 0, bgc.width, bgc.height); }
   if (!paperOn) return;
   const step = G * dpr;
   bx.fillStyle = gridCol;
@@ -248,7 +284,7 @@ function stepFar(dt, t) {
 function drawFar(mode) {
   ctx.lineCap = 'butt';
   for (let k = 0; k < 2; k++) {
-    if (mode === 'hole') { ctx.strokeStyle = bg; ctx.lineWidth = 2.6; }
+    if (mode === 'hole') { ctx.strokeStyle = bg; ctx.lineWidth = 2.6; if (EMBED) ctx.globalCompositeOperation = 'destination-out'; }
     else { ctx.strokeStyle = ctx.fillStyle = farCols[k]; ctx.lineWidth = 1.2; }
     ctx.beginPath();
     for (const f of far) {
@@ -260,6 +296,7 @@ function drawFar(mode) {
     }
     ctx.stroke();
   }
+  ctx.globalCompositeOperation = 'source-over';
   ctx.lineCap = 'round';
 }
 
@@ -272,6 +309,8 @@ function drawLiubai() {
   const off = Math.max(1.2, U * 0.05);
   for (const pass of [0, 1]) {
     ctx.fillStyle = pass ? bg : `rgba(${inkRGB},0.13)`;
+    // Embedded, the cut goes right through to the host's colour.
+    ctx.globalCompositeOperation = pass && EMBED ? 'destination-out' : 'source-over';
     for (const b of birds) {
       const L = U * b.size;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -280,6 +319,7 @@ function drawLiubai() {
       silhouette(ctx, b, b);
     }
   }
+  ctx.globalCompositeOperation = 'source-over';
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   if (paperOn) drawFar('hole');
 }
@@ -619,7 +659,8 @@ function buildField() {
 
 function render() {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  if (style === LIUBAI) { ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height); }
+  if (EMBED) ctx.clearRect(0, 0, cv.width, cv.height);
+  if (style === LIUBAI) { if (!EMBED) { ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height); } }
   else ctx.drawImage(bgc, 0, 0);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.lineCap = 'round';
@@ -758,7 +799,7 @@ function setStyle(i) {
   style = (i + STYLES.length) % STYLES.length;
   resize();
   pillName.textContent = STYLES[style];
-  try { localStorage.setItem('ascii-birds-style', String(style)); } catch {}
+  if (!EMBED) try { localStorage.setItem('ascii-birds-style', String(style)); } catch {}
   render();
 }
 
@@ -776,7 +817,7 @@ function frame(now) {
 function start() {
   cancelAnimationFrame(raf);
   lastT = 0; acc = 0;
-  if (reduce.matches || document.hidden) { render(); return; }
+  if (reduce.matches || document.hidden || hostPaused) { render(); return; }
   raf = requestAnimationFrame(frame);
 }
 function settle() {
@@ -796,11 +837,15 @@ pill.addEventListener('click', () => setStyle(style + 1));
 function setPaper(on) {
   paperOn = on;
   paperBtn.setAttribute('aria-pressed', String(on));
-  try { localStorage.setItem('ascii-birds-paper', on ? '1' : '0'); } catch {}
+  if (!EMBED) try { localStorage.setItem('ascii-birds-paper', on ? '1' : '0'); } catch {}
   paintPaper();
   render();
 }
 paperBtn.addEventListener('click', () => setPaper(!paperOn));
+// For a host page: colours, style and the paper switch.
+window.asciiBirds = { styles: STYLES, setTheme, setStyle: i => { if (i !== style) setStyle(i); }, setPaper: on => { if (on !== paperOn) setPaper(on); },
+  // The host pauses the flock while it is scrolled out of sight.
+  setPaused: p => { if (p !== hostPaused) { hostPaused = p; start(); } } };
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const n = parseInt(e.key, 10);
