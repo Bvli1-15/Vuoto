@@ -18,12 +18,13 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500&text=%E4%B8%B6%E4%B8%80%E4%B9%99%E4%BA%86%E7%BE%BD%E9%B8%9F%E9%A3%9E&display=swap" rel="stylesheet">
 <style>
 /* VOICE  quiet, a sky with nothing in it but birds
    IDEA   the ascii-sharks paper stage, with the sea swapped for sky
    PICTURE one flock of glyph birds, flapping and gliding, full bleed
    COLOUR/TYPE graphite #232323 on paper #f7f6f3; night: bone on black; Geist Mono 600
-   LAYOUT the canvas is the page; one faint hint at the bottom */
+   LAYOUT the canvas is the page; one faint hint at the bottom, a style pill bottom-right */
 :root{color-scheme:light dark;--bg:#f7f6f3;--ink:#232323}
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--ink:#ebe8e1}}
 :root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--ink:#232323}
@@ -33,11 +34,17 @@ html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:crosshair}
 .hint{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;color:var(--ink);opacity:.42;transition:opacity 1.4s;pointer-events:none;white-space:nowrap}
 .hint.gone{opacity:0}
+.pill{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));height:44px;padding:0 16px;border-radius:22px;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--ink);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;cursor:pointer;opacity:.8;transition:opacity .3s}
+.pill:hover,.pill:focus-visible{opacity:1}
+.pill:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.pill b{font-weight:600}
+@media (max-width:520px){.hint{left:16px;transform:none}}
 </style>
 </head>
 <body>
 <canvas id="sky" aria-label="由字符组成、会扇动翅膀的鸟群"></canvas>
 <div class="hint" id="hint">轻点天空，惊起鸟群</div>
+<button class="pill" id="pill" type="button" aria-label="切换字符风格">字符 · <b id="pillName">ASCII</b></button>
 <script>
 {
 const cv = document.getElementById('sky');
@@ -45,22 +52,44 @@ const ctx = cv.getContext('2d');
 const oc = document.createElement('canvas');
 const ox = oc.getContext('2d', { willReadFrequently: true });
 const hint = document.getElementById('hint');
+const pill = document.getElementById('pill');
+const pillName = document.getElementById('pillName');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
 const FONT = '"Geist Mono", ui-monospace, Menlo, monospace';
 const TAU = Math.PI * 2;
 // Supersamples per cell; cells are taller than wide.
 const SX = 3, SY = 4;
-// Sparse glyphs on the feathered edge, dense glyphs in the solid body (after SKIN_RAMP).
-const RAMP = [".'`,", ":;", "t%S", "X8%", "8#@"];
+const HAN = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+// Character styles. Each takes a cell's supersampled coverage and turns it into marks.
+//   ASCII  sparse glyphs on the feathered edge, dense glyphs inside (after ascii-sharks' SKIN_RAMP)
+//   V 字   the child's-drawing bird: v on the edge, w and W in the body
+//   点阵   a 2×4 dot matrix per cell, read straight off the supersamples
+//   方块   quarter-cell blocks, so each cell carries four pixels of the shape
+//   网点   halftone: one round dot per cell, its area following the coverage
+//   羽线   short strokes along the wing edge, along the flight line inside
+//   汉字   丶 一 乙 了 羽 鸟 by stroke weight
+//   混搭   every bird keeps one of the seven
+const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '羽线', '汉字', '混搭'];
+const MIX = 7;
+const RAMPS = [
+  [".'`,", ":;", "t%S", "X8%", "8#@"],
+  ["`'.,", "~-", "v^", "wv", "WM"],
+  null, null, null, null,
+  ["丶", "一", "乙了", "羽飞", "鸟"],
+];
+// Braille-style dot order is irrelevant here; these are just the 2×4 positions.
+const DOT_ROWS = 4;
+let style = 0;
+try { const v = parseInt(localStorage.getItem('ascii-birds-style'), 10); if (v >= 0 && v < STYLES.length) style = v; } catch {}
 
-let W = 0, H = 0, dpr = 1, cw = 8, ch = 12, cols = 0, rows = 0, U = 40;
+let W = 0, H = 0, dpr = 1, cw = 8, ch = 12, cols = 0, rows = 0, U = 40, U0 = 40;
 let birds = [], styles = [], bg = '#f7f6f3', simT = 0;
 // Two flocks: the default is small and dense, like a far-off flock of pigeons;
 // #large is the first version, fewer and bigger birds.
 const PRESETS = {
-  dense: { cell: 240, cmin: 4, cmax: 6, u: 0.04, us: 0.032, umin: 22, umax: 34, area: 14000, nmin: 24, nmax: 72, sep: 2.6, R: 5, coh: 0.26 },
-  large: { cell: 150, cmin: 6, cmax: 11, u: 0.1, us: 0.085, umin: 40, umax: 84, area: 52000, nmin: 8, nmax: 22, sep: 2.9, R: 5, coh: 0.22 },
+  dense: { cell: 240, cmin: 4, cmax: 6, gcell: 175, gcmin: 7, gcmax: 9, u: 0.04, us: 0.032, umin: 22, umax: 34, area: 14000, nmin: 24, nmax: 72, sep: 2.6, R: 5, coh: 0.26 },
+  large: { cell: 150, cmin: 6, cmax: 11, gcell: 150, gcmin: 7, gcmax: 11, u: 0.1, us: 0.085, umin: 40, umax: 84, area: 52000, nmin: 8, nmax: 22, sep: 2.9, R: 5, coh: 0.22 },
 };
 let P = PRESETS.dense;
 const pickPreset = () => { P = location.hash === '#large' ? PRESETS.large : PRESETS.dense; };
@@ -93,33 +122,53 @@ function palette() {
   }
 }
 
+function makeBird(i, x, y, ang) {
+  const d = Math.random() ** 1.3; // 0 near, 1 far
+  const s = U * 2.2;
+  const gliding = Math.random() < 0.4;
+  return {
+    x, y, vx: Math.cos(ang) * s, vy: Math.sin(ang) * s, h: ang,
+    d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
+    freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
+    alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 7,
+  };
+}
+
+// Bigger birds need more sky each, so the count follows the bird size.
+function flockSize() {
+  return Math.round(clamp((W * H) / P.area * (U0 / U) ** 2, Math.min(P.nmin, 12), P.nmax));
+}
+
 function spawn() {
-  const n = Math.round(clamp((W * H) / P.area, P.nmin, P.nmax));
+  const n = flockSize();
   const a0 = rnd(-0.5, 0.5) + (Math.random() < 0.5 ? 0 : Math.PI);
   const r0 = Math.min(W, H) * 0.42;
   birds = [];
   for (let i = 0; i < n; i++) {
-    const d = Math.random() ** 1.3; // 0 near, 1 far
-    const ang = a0 + rnd(-0.35, 0.35);
     const r = Math.sqrt(Math.random()) * r0, t = Math.random() * TAU;
-    const s = U * 2.2;
-    const gliding = Math.random() < 0.4;
-    birds.push({
-      x: W / 2 + Math.cos(t) * r * 1.4, y: H * 0.45 + Math.sin(t) * r * 0.8,
-      vx: Math.cos(ang) * s, vy: Math.sin(ang) * s, h: ang,
-      d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
-      freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
-      alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100,
-    });
+    birds.push(makeBird(i, W / 2 + Math.cos(t) * r * 1.4, H * 0.45 + Math.sin(t) * r * 0.8, a0 + rnd(-0.35, 0.35)));
   }
   birds.sort((a, b) => b.d - a.d); // far birds first, near ones paint over them
+}
+
+// Grow or thin the flock in place after a size change, without restarting it.
+function refit() {
+  const n = flockSize();
+  while (birds.length > n) birds.splice((Math.random() * birds.length) | 0, 1);
+  while (birds.length < n) {
+    const o = birds[(Math.random() * birds.length) | 0];
+    birds.push(makeBird(birds.length, o.x + rnd(-1, 1) * U * 2, o.y + rnd(-1, 1) * U * 2, o.h + rnd(-0.3, 0.3)));
+  }
+  birds.sort((a, b) => b.d - a.d);
 }
 
 function resize() {
   const nw = cv.clientWidth, nh = cv.clientHeight;
   if (!nw || !nh) return;
   dpr = Math.min(devicePixelRatio || 1, 2);
-  cw = clamp(Math.round(nw / P.cell), P.cmin, P.cmax);
+  // Dot, block and halftone styles read fine on a fine grid; letters and hanzi need room.
+  const pixelish = style >= 2 && style <= 4;
+  cw = pixelish ? clamp(Math.round(nw / P.cell), P.cmin, P.cmax) : clamp(Math.round(nw / P.gcell), P.gcmin, P.gcmax);
   ch = Math.round(cw * 1.45);
   cols = Math.ceil(nw / cw);
   rows = Math.ceil(nh / ch);
@@ -129,9 +178,16 @@ function resize() {
   oc.height = rows * SY;
   const ow = W, oh = H;
   W = nw; H = nh;
-  U = clamp(Math.max(Math.min(W, H) * P.u, Math.sqrt(W * H) * P.us), P.umin, P.umax);
+  U0 = clamp(Math.max(Math.min(W, H) * P.u, Math.sqrt(W * H) * P.us), P.umin, P.umax);
+  // Each bird should span at least ~12 marks: letters need bigger birds than dots, hanzi bigger still.
+  const k = pixelish ? 0 : style === 6 ? 7.6 : 6.4;
+  const pu = U;
+  U = Math.max(U0, Math.min(cw * k, P.umax * 1.8));
   if (!birds.length || !ow) spawn();
-  else for (const b of birds) { b.x *= W / ow; b.y *= H / oh; }
+  else {
+    for (const b of birds) { b.x *= W / ow; b.y *= H / oh; b.vx *= U / pu; b.vy *= U / pu; }
+    refit();
+  }
   if (reduce.matches) settle();
 }
 
@@ -232,7 +288,8 @@ function drawBird(b) {
   ox.rotate(b.h);
   ox.scale(L, L);
   const g = Math.round(b.d * 200);
-  ox.fillStyle = `rgb(${g},${g},${g})`;
+  const hd = Math.round((((b.h % Math.PI) + Math.PI) % Math.PI) / Math.PI * 255);
+  ox.fillStyle = `rgb(${g},${hd},${b.st * 36})`;
   const f = b.flap, c = Math.cos(b.ph), s = Math.sin(b.ph);
   // Seen from below: the wing looks shortest at the top and bottom of the stroke.
   const span = 1 - f * 0.72 * (1 - Math.abs(c));
@@ -261,35 +318,123 @@ function render() {
   for (const b of birds) drawBird(b);
   const img = ox.getImageData(0, 0, oc.width, oc.height).data;
   const ow = oc.width, full = 255 * SX * SY, min = full * 0.07;
+  const sm = new Uint16Array(SX * SY);
+  // Marks are batched per colour, then drawn in one pass each.
+  const text = [[], [], []], dots = [], rects = [], segs = [];
+  for (let i = 0; i < styles.length; i++) { text[0][i] = []; text[1][i] = []; dots[i] = []; rects[i] = []; segs[i] = []; }
+  const lineLen = Math.min(cw, ch) * 1.25;
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
-  ctx.font = `600 ${Math.round(ch * 0.74)}px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  let last = -1;
   for (let r = 0; r < rows; r++) {
     const y0 = r * SY;
     for (let c = 0; c < cols; c++) {
-      let A = 0, T = 0;
+      let A = 0, T = 0, best = 0, bp = 0, k = 0;
       for (let yy = 0; yy < SY; yy++) {
         let p = ((y0 + yy) * ow + c * SX) * 4;
-        for (let xx = 0; xx < SX; xx++, p += 4) {
+        for (let xx = 0; xx < SX; xx++, p += 4, k++) {
           const a = img[p + 3];
-          if (a) { A += a; T += a * img[p]; }
+          sm[k] = a;
+          if (a) { A += a; T += a * img[p]; if (a > best) { best = a; bp = p; } }
         }
       }
       if (A < min) continue;
       const cov = A / full, tone = T / A / 200;
       const ci = cov < 0.16 ? 0 : cov < 0.34 ? 1 : cov < 0.56 ? 2 : cov < 0.8 ? 3 : 4;
       const di = Math.min(3, Math.round(tone * 3));
-      const set = RAMP[ci];
       const si = di * 5 + ci;
-      if (si !== last) { ctx.fillStyle = styles[si]; last = si; }
-      ctx.fillText(set[hash(c, r) % set.length], c * cw + cw / 2, r * ch + ch / 2);
+      const st = style === MIX ? Math.min(6, Math.round(img[bp + 2] / 36)) : style;
+      const x = c * cw, y = r * ch;
+
+      if (st === 6) {
+        // A hanzi is square: it takes two cells side by side.
+        if (c & 1) continue;
+        let A2 = A;
+        if (c + 1 < cols) for (let yy = 0; yy < SY; yy++) {
+          let p = ((y0 + yy) * ow + (c + 1) * SX) * 4;
+          for (let xx = 0; xx < SX; xx++, p += 4) A2 += img[p + 3];
+        }
+        const cv2 = A2 / (full * 2);
+        const c2 = cv2 < 0.16 ? 0 : cv2 < 0.34 ? 1 : cv2 < 0.56 ? 2 : cv2 < 0.8 ? 3 : 4;
+        const set = RAMPS[6][c2];
+        text[1][di * 5 + c2].push(set[hash(c, r) % set.length], x + cw, y + ch / 2);
+      } else if (st === 0 || st === 1) {
+        const set = RAMPS[st][ci];
+        text[0][si].push(set[hash(c, r) % set.length], x + cw / 2, y + ch / 2);
+      } else if (st === 2) {
+        // Two dot columns from three sample columns, four dot rows from four sample rows.
+        const dr = Math.max(0.6, Math.min(cw / 4.2, ch / 8.4));
+        let any = false;
+        for (let row = 0; row < DOT_ROWS; row++) {
+          const L = sm[row * 3] + sm[row * 3 + 1] / 2, Rt = sm[row * 3 + 2] + sm[row * 3 + 1] / 2;
+          const yy = y + (row + 0.5) * ch / DOT_ROWS;
+          if (L > 160) { dots[si].push(x + cw * 0.28, yy, dr); any = true; }
+          if (Rt > 160) { dots[si].push(x + cw * 0.72, yy, dr); any = true; }
+        }
+        if (!any) dots[si].push(x + cw / 2, y + ch / 2, dr * 0.8);
+      } else if (st === 3) {
+        // Quarter blocks: left/right halves share the middle sample column.
+        const hw = cw / 2, hh = ch / 2, gap = cw > 6 ? 0.5 : 0.25;
+        let any = false;
+        for (let qy = 0; qy < 2; qy++) for (let qx = 0; qx < 2; qx++) {
+          let q = 0;
+          for (let row = qy * 2; row < qy * 2 + 2; row++) q += sm[row * 3 + qx * 2] + sm[row * 3 + 1] / 2;
+          if (q > 300) { rects[si].push(x + qx * hw, y + qy * hh, hw - gap, hh - gap); any = true; }
+        }
+        if (!any) rects[si].push(x + cw * 0.35, y + ch * 0.4, cw * 0.3, ch * 0.2);
+      } else if (st === 4) {
+        dots[si].push(x + cw / 2, y + ch / 2, Math.sqrt(cov) * Math.min(cw, ch) * 0.54);
+      } else {
+        // Strokes: along the edge where coverage changes, along the flight line inside.
+        let gx = 0, gy = 0;
+        for (let row = 0; row < SY; row++) { gx += sm[row * 3 + 2] - sm[row * 3]; gy += (row < 2 ? -1 : 1) * (sm[row * 3] + sm[row * 3 + 1] + sm[row * 3 + 2]); }
+        gx /= SY * 255 * 2; gy /= SX * 255 * 4;
+        const ang = Math.hypot(gx, gy) > 0.12 ? Math.atan2(gy * ch, gx * cw) + Math.PI / 2 : (img[bp + 1] / 255) * Math.PI;
+        const l = lineLen * (0.55 + 0.45 * cov) / 2, dx = Math.cos(ang) * l, dy = Math.sin(ang) * l;
+        segs[si].push(x + cw / 2 - dx, y + ch / 2 - dy, x + cw / 2 + dx, y + ch / 2 + dy);
+      }
     }
   }
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.lineCap = 'round';
+  ctx.lineWidth = Math.max(1, cw * 0.2);
+  const fonts = [`600 ${Math.round(ch * 0.74)}px ${FONT}`, `500 ${Math.round(Math.min(ch * 0.95, cw * 1.9))}px ${HAN}`];
+  for (let i = 0; i < styles.length; i++) {
+    const col = styles[i];
+    ctx.fillStyle = col;
+    ctx.strokeStyle = col;
+    for (let f = 0; f < 2; f++) {
+      const list = text[f][i];
+      if (!list.length) continue;
+      ctx.font = fonts[f];
+      for (let j = 0; j < list.length; j += 3) ctx.fillText(list[j], list[j + 1], list[j + 2]);
+    }
+    let list = dots[i];
+    if (list.length) {
+      ctx.beginPath();
+      for (let j = 0; j < list.length; j += 3) { ctx.moveTo(list[j] + list[j + 2], list[j + 1]); ctx.arc(list[j], list[j + 1], list[j + 2], 0, TAU); }
+      ctx.fill();
+    }
+    list = rects[i];
+    for (let j = 0; j < list.length; j += 4) ctx.fillRect(list[j], list[j + 1], list[j + 2], list[j + 3]);
+    list = segs[i];
+    if (list.length) {
+      ctx.beginPath();
+      for (let j = 0; j < list.length; j += 4) { ctx.moveTo(list[j], list[j + 1]); ctx.lineTo(list[j + 2], list[j + 3]); }
+      ctx.stroke();
+    }
+  }
+}
+
+function setStyle(i) {
+  style = (i + STYLES.length) % STYLES.length;
+  resize();
+  pillName.textContent = STYLES[style];
+  try { localStorage.setItem('ascii-birds-style', String(style)); } catch {}
+  render();
 }
 
 // ── loop ──────────────────────────────────────────────────────────────
@@ -322,6 +467,13 @@ cv.addEventListener('pointerdown', e => {
   if (reduce.matches) settle();
 });
 setTimeout(() => hint.classList.add('gone'), 7000);
+pill.addEventListener('click', () => setStyle(style + 1));
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= STYLES.length) setStyle(n - 1);
+  else if (e.key === 's' || e.key === 'S') setStyle(style + 1);
+});
 
 document.addEventListener('visibilitychange', start);
 addEventListener('hashchange', () => { pickPreset(); W = 0; birds = []; resize(); render(); });
@@ -332,8 +484,10 @@ themeObs.observe(document.documentElement, { attributes: true, attributeFilter: 
 const sizeObs = new ResizeObserver(() => { resize(); render(); });
 sizeObs.observe(cv);
 document.fonts?.load(`600 12px "Geist Mono"`).then(() => render()).catch(() => {});
+document.fonts?.load(`500 12px "Noto Sans SC"`, '鸟羽').then(() => render()).catch(() => {});
 
 pickPreset();
+pillName.textContent = STYLES[style];
 palette();
 resize();
 for (let i = 0; i < 90; i++) { step(STEP, simT); simT += STEP; }

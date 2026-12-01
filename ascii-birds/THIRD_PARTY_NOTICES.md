@@ -50,3 +50,7 @@ SOFTWARE.
 ## Geist Mono
 
 页面通过 Google Fonts 在线加载 Geist Mono（SIL Open Font License 1.1，© The Geist Project Authors），字体文件不包含在本仓库中。离线时会回退到系统自带的等宽字体。
+
+## Noto Sans SC
+
+“汉字”风格通过 Google Fonts 在线加载 Noto Sans SC 的子集（只含 丶一乙了羽鸟飞，SIL Open Font License 1.1），字体文件不包含在本仓库中。离线时会回退到系统中文字体。
