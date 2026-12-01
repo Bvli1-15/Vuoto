@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>魔鬼鱼 · 七种字符</title>
+<style>
+/* VOICE: 安静、克制，像一本灰度印刷的标本图册
+   IDEA: 同一只魔鬼鱼，同一盏灯，七种字符各画一遍
+   PICTURE: 七幅实时渲染的字符画，法线 + 漫反射 + 高光 + 投影
+   COLOUR and TYPE: 只有灰阶；标题用宋体，正文用无衬线
+   LAYOUT: 单列图版，宽屏两列；底部固定一个光源盘 */
+:root{color-scheme:light dark;--bg:light-dark(#e9e9e7,#111);--ink:light-dark(#1a1a1a,#e6e6e6);--mute:light-dark(#6b6b6b,#8d8d8d);--line:light-dark(#cfcfcc,#262626);--plate:#0c0c0c}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif;overflow-x:clip}
+header{padding:clamp(28px,5vw,56px) max(5vw,16px) 8px;max-width:1240px;margin:0 auto}
+h1{font:600 clamp(32px,6vw,48px)/1.08 "Songti SC","Noto Serif SC","Noto Serif CJK SC",serif;margin:0 0 12px;text-wrap:balance}
+header p{margin:0;color:var(--mute);max-width:36em}
+main{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,480px),1fr));gap:28px;padding:20px max(5vw,16px) 140px;max-width:1240px;margin:0 auto}
+figure{margin:0}
+.fig{position:relative;aspect-ratio:5/4;background:var(--plate);border-radius:6px;overflow:hidden}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%;display:block;cursor:crosshair}
+figcaption{display:grid;grid-template-columns:auto 1fr;gap:2px 14px;align-items:center;padding:12px 2px 0}
+figcaption b{font:600 18px/1.3 "Songti SC","Noto Serif SC","Noto Serif CJK SC",serif}
+figcaption .lg{height:22px;width:100%;max-width:240px;justify-self:end;display:block}
+figcaption span{grid-column:1/-1;color:var(--mute);font-size:14px}
+.pad{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));width:96px;height:96px;border-radius:50%;background:radial-gradient(circle at 50% 50%,#3a3a3a,#141414 70%);border:1px solid #444;touch-action:none;box-shadow:0 6px 24px rgba(0,0,0,.35);cursor:grab}
+.pad i{position:absolute;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#f2f2f2;box-shadow:0 0 12px #fff}
+.pad em{position:absolute;left:0;right:0;top:-22px;text-align:center;font:13px/1 sans-serif;font-style:normal;color:var(--mute)}
+.pad:focus-visible{outline:2px solid var(--ink);outline-offset:3px}
+</style>
+</head>
+<body>
+<header>
+<h1>魔鬼鱼 · 七种字符</h1>
+<p>同一只魔鬼鱼、同一盏灯。每一格的明暗都由表面法线和光源方向算出来，再换成对应的字符。点一下画面，或者拖动右下角的光源盘，可以移动灯的位置。</p>
+</header>
+<main id="grid"></main>
+<div class="pad" id="pad" tabindex="0" role="slider" aria-label="光源方向，方向键可调"><em>光源</em><i id="sun"></i></div>
+<script>
+{
+const STYLES = [
+  {id:'quad', name:'四分块', cell:8, n:5, desc:'每格拆成 2×2 小块，亮处填满，暗处稀疏。'},
+  {id:'dots', name:'点数密度', cell:9, n:6, desc:'一格放 1 到 5 个点，越亮点越多。'},
+  {id:'dice', name:'骰子', cell:12, n:7, desc:'一点到六点，越亮点数越多。'},
+  {id:'bagua', name:'八卦', cell:11, n:4, desc:'实线越多越亮；实线放在朝向光源的那一侧。'},
+  {id:'water', name:'水纹', cell:10, n:4, desc:'波纹条数代表亮度，走向顺着身体的等高线。'},
+  {id:'arrow', name:'箭头流向', cell:11, n:4, desc:'箭头指向表面下坡方向，粗细和灰度代表亮度。'},
+  {id:'hanzi', name:'汉字', cell:13, n:9, desc:'笔画越多越亮：丶 冫 氵 汐 沙 波 浪 潮 濤。'},
+];
+const HANZI = '丶冫氵汐沙波浪潮濤';
+const CJK = '"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif';
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+/* ---------- light ---------- */
+const light = {px: -0.52, py: -0.58, x: 0, y: 0, z: 1};
+function setLight(px, py) {
+  const r = Math.hypot(px, py), m = 0.97;
+  if (r > m) { px *= m / r; py *= m / r; }
+  light.px = px; light.py = py;
+  const z = Math.max(0.12, Math.sqrt(1 - px * px - py * py));
+  const l = Math.hypot(px, py, z);
+  light.x = px / l; light.y = py / l; light.z = z / l;
+  const sun = document.getElementById('sun');
+  sun.style.left = (50 + px * 40) + '%'; sun.style.top = (50 + py * 40) + '%';
+  dirty = true;
+}
+
+/* ---------- the manta, in body space: x forward (nose +), y across, half-span = 1 ---------- */
+let ALB = 0.5, TAILMIN = 0.02;
+function thick(x, y) {            // thickness of the animal at (x,y); -1 outside
+  const s = Math.abs(y);
+  let z = -1; ALB = 0.5;
+  if (s <= 1) {
+    const q = Math.max(0, s - 0.12) / 0.88, u0 = clamp((s - 0.1) / 0.9);
+    const xl = 0.31 - 0.4 * Math.max(0, s - 0.12) - 0.15 * q ** 5;   // straight leading edge, tip swept back
+    const xt = -0.36 + 0.17 * u0 + 0.16 * Math.pow(Math.sin(Math.PI * u0), 0.8)
+      - 0.05 * Math.exp(-(((s - 0.07) / 0.04) ** 2));               // concave trailing edge, pelvic lobes
+    if (x <= xl && x >= xt) {
+      const t = (x - xt) / (xl - xt);                       // 0 trailing … 1 leading
+      const f = Math.sqrt(1 - t) * t / 0.385;               // round leading edge, thin trailing edge
+      const amp = 0.05 * Math.pow(1 - s, 0.8) + 0.12 * Math.exp(-((s / 0.17) ** 2));
+      z = f * amp + 0.003;
+      // pale shoulder patches, dark mouth
+      const u = (s - 0.13) / 0.3;
+      if (u > -0.1 && u < 1.1) {
+        const p = sstep(-0.1, 0.12, u) * (1 - sstep(0.85, 1.1, u)) *
+          sstep(0.0, 0.05, (0.2 - 0.1 * u) - x) * sstep(0.0, 0.05, x - (0.0 + 0.12 * u));
+        ALB = 0.5 + 0.36 * p;
+      }
+      if (s < 0.11) ALB *= 0.55 + 0.45 * sstep(0.015, 0.05, xl - x);  // dark mouth rim
+    }
+  }
+  for (const sg of [1, -1]) {                                // cephalic fins, curling slightly inward
+    const fx = x - 0.36, fy = y - sg * (0.115 - 0.12 * Math.max(0, fx));
+    const dx = fx / 0.085, dy = fy / 0.024;
+    const d = dx * dx + dy * dy;
+    if (d < 1) { z = Math.max(z, 0.026 * Math.sqrt(1 - d) + 0.008); ALB = 0.42; }
+  }
+  if (x < -0.34 && x > -0.98) {                              // whip tail
+    const u = (-0.34 - x) / 0.64;
+    const w = Math.max(TAILMIN, 0.016 * (1 - 0.75 * u));
+    if (s < w) { z = Math.max(z, 0.02 * (1 - 0.6 * u) * Math.sqrt(1 - (s / w) ** 2)); ALB = 0.45; }
+  }
+  return z;
+}
+
+/* ---------- motion ---------- */
+const M = {T: 0, th: 0, fx: 0, fy: 0, rx: 0, ry: 0, roll: 0, span: 1, A: 0.15, w: 1.7};
+function pose(T) {
+  M.T = T;
+  M.th = -Math.PI / 2 + 0.2 * Math.sin(0.21 * T) + 0.06 * Math.sin(0.53 * T + 1);
+  const dth = 0.2 * 0.21 * Math.cos(0.21 * T) + 0.06 * 0.53 * Math.cos(0.53 * T + 1);
+  M.roll = -dth * 1.6;
+  M.fx = Math.cos(M.th); M.fy = Math.sin(M.th);
+  M.rx = -M.fy; M.ry = M.fx;
+  const sn = Math.sin(M.w * T);
+  M.span = 1 / Math.sqrt(1 + (1.6 * M.A * sn) ** 2);
+}
+const EX = 1.7;                                              // height exaggeration
+function height(bx, by, tk) {
+  const s = Math.abs(by);
+  return Math.max(tk, 0) * EX + M.A * s * s * Math.sin(M.w * M.T + 2.4 * bx) + M.roll * by * 0.3;
+}
+
+/* ---------- one panel ---------- */
+const panels = [];
+const grid = document.getElementById('grid');
+for (const st of STYLES) {
+  const fig = document.createElement('figure');
+  fig.innerHTML = `<div class="fig"><canvas aria-label="${st.name}风格的魔鬼鱼"></canvas></div>
+    <figcaption><b>${st.name}</b><canvas class="lg" aria-hidden="true"></canvas><span>${st.desc}</span></figcaption>`;
+  grid.appendChild(fig);
+  const cv = fig.querySelector('.fig canvas'), lg = fig.querySelector('.lg');
+  const p = {st, cv, lg, ctx: cv.getContext('2d'), visible: true, W: 0, H: 0};
+  cv.addEventListener('click', e => {
+    const r = cv.getBoundingClientRect();
+    setLight((e.clientX - r.left) / r.width * 2 - 1, (e.clientY - r.top) / r.height * 2 - 1);
+  });
+  panels.push(p);
+}
+
+function size(p) {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const r = p.cv.getBoundingClientRect();
+  p.W = r.width; p.H = r.height;
+  p.cv.width = Math.round(r.width * dpr); p.cv.height = Math.round(r.height * dpr);
+  p.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const lr = p.lg.getBoundingClientRect();
+  p.lg.width = Math.round(lr.width * dpr); p.lg.height = Math.round(lr.height * dpr);
+  const lc = p.lg.getContext('2d'); lc.setTransform(dpr, 0, 0, dpr, 0, 0);
+  drawLegend(p, lc, lr.width, lr.height);
+}
+
+const LO = 0.05, HI = 0.8;                                  // exposure window
+const gray = v => { const g = Math.round(18 + 237 * Math.pow(clamp(v), 0.9)); return `rgb(${g},${g},${g})`; };
+
+/* shade one screen point; returns value, plus gradient into C */
+const C = {v: 0, gx: 0, gy: 0, nx: 0, ny: 0, nz: 1, inside: false};
+function shadePoint(sx, sy, cx, cy, R, e) {
+  const toB = (X, Y) => { const dx = X - cx, dy = Y - cy; return [(dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / (R * M.span)]; };
+  const [bx, by] = toB(sx, sy);
+  const tk = thick(bx, by);
+  C.inside = tk >= 0;
+  if (!C.inside) return;
+  const alb = ALB;
+  const h0 = height(bx, by, tk);
+  const [ax, ay] = toB(sx + e, sy), [cx2, cy2] = toB(sx, sy + e);
+  const gx = (height(ax, ay, thick(ax, ay)) - h0) * R / e;
+  const gy = (height(cx2, cy2, thick(cx2, cy2)) - h0) * R / e;
+  let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+  const ndl = nx * light.x + ny * light.y + nz * light.z;
+  const diff = Math.max(0, (ndl + 0.25) / 1.25);             // slight wrap: light scattered in water
+  let hx = light.x, hy = light.y, hz = light.z + 1; const hl = Math.hypot(hx, hy, hz);
+  const ndh = Math.max(0, (nx * hx + ny * hy + nz * hz) / hl);
+  const spec = Math.pow(ndh, 30) * 0.5;                      // wet skin
+  const amb = 0.1 + 0.1 * nz;                              // sky light from above
+  C.v = alb * (amb + 0.95 * diff) + spec;
+  C.gx = gx; C.gy = gy; C.nx = nx; C.ny = ny; C.nz = nz;
+}
+
+const cells = {v: null, cov: null, gx: null, gy: null, ny: null, sub: null};
+function render(p) {
+  const {ctx, W, H, st} = p, s = Math.max(Math.round(st.cell * 0.72), Math.round(st.cell * W / 480));
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  const R = Math.min(W * 0.4, H * 0.48);
+  const cx = W / 2 + 0.06 * R * Math.sin(0.31 * M.T), cy = H * 0.4 + 0.04 * R * Math.sin(0.7 * M.T);
+  TAILMIN = 0.6 * s / R;
+  const D = 0.4 * R, shx = light.x / light.z * D, shy = light.y / light.z * D;
+  ctx.fillStyle = '#0c0c0c'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (st.id === 'hanzi') ctx.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
+  const sub = [0, 0, 0, 0], O = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s;
+    let n = 0, v = 0, gx = 0, gy = 0, ny = 0;
+    for (let k = 0; k < 4; k++) {
+      shadePoint(x0 + O[k][0] * s, y0 + O[k][1] * s, cx, cy, R, s * 0.5);
+      if (C.inside) { n++; v += C.v; gx += C.gx; gy += C.gy; ny += C.ny; sub[k] = C.v; } else sub[k] = -1;
+    }
+    const bay = BAYER[(j & 3) * 4 + (i & 3)];
+    let c;
+    if (n) {
+      v /= n; gx /= n; gy /= n; ny /= n;
+      for (let k = 0; k < 4; k++) if (sub[k] < 0) sub[k] = 0;
+      c = {v, gx, gy, ny, sub, bg: false};
+    } else {
+      // water floor: a little brighter toward the lamp, darkened by the manta's shadow
+      let bv = 0.07 + 0.1 * light.z, sh = 0;                  // floor lit by the same lamp (cos of incidence)
+      for (const [ox, oy] of [[0.3, 0.3], [0.7, 0.7]]) {
+        const X = x0 + ox * s + shx, Y = y0 + oy * s + shy;
+        const dx = X - cx, dy = Y - cy;
+        if (thick((dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / (R * M.span)) >= 0) sh += 0.5;
+      }
+      bv *= 1 - 0.85 * sh;
+      if (hash(i, j) > 0.3 || bv < 0.05) continue;            // sparse sea floor
+      c = {v: bv, gx: 0, gy: 0, ny: 0, sub: [bv, bv, bv, bv], bg: true};
+    }
+    const t = clamp((c.v - LO) / (HI - LO));
+    const level = Math.min(st.n - 1, Math.floor(t * (st.n - 1) + bay));
+    ctx.fillStyle = ctx.strokeStyle = gray(c.bg ? c.v : 0.26 + 0.74 * t);
+    draw(ctx, st.id, x0, y0, s, level, c, bay);
+  }
+}
+
+/* ---------- the seven glyph families, drawn as shapes so no font can turn them into tofu ---------- */
+const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
+const PIPS = [[], [[.5, .5]], [[.3, .3], [.7, .7]], [[.3, .3], [.5, .5], [.7, .7]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.3, .3], [.7, .3], [.5, .5], [.3, .7], [.7, .7]],
+  [[.3, .28], [.7, .28], [.3, .5], [.7, .5], [.3, .72], [.7, .72]]];
+function dots(ctx, x, y, s, list, r) {
+  ctx.beginPath();
+  for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+  ctx.fill();
+}
+function draw(ctx, id, x, y, s, level, c, bay) {
+  if (id === 'quad') {                                     // ▘ ▚ ▙ █ : fill the brightest sub-cells first
+    const h = s / 2, rank = [0, 3, 1, 2].sort((a, b) => c.sub[b] - c.sub[a]);
+    for (let k = 0; k < level; k++) { const q = rank[k]; ctx.fillRect(x + (q & 1) * h, y + (q >> 1) * h, h, h); }
+  } else if (id === 'dots') {                              // · : ∴ ∷ ⁙
+    dots(ctx, x, y, s, DOTS[level], Math.max(0.9, s * 0.12));
+  } else if (id === 'dice') {                              // ⚀ … ⚅
+    if (!level) return;
+    if (!c.bg) {
+      ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.roundRect(x + 1.2, y + 1.2, s - 2.4, s - 2.4, s * 0.18); ctx.stroke(); ctx.restore();
+    }
+    dots(ctx, x, y, s, PIPS[level], Math.max(0.7, s * 0.075));
+  } else if (id === 'bagua') {                             // ☷ ☶ ☵ ☴ ☳ ☲ ☱ ☰
+    if (c.bg) { const th = Math.max(1, s * 0.1); ctx.fillRect(x + s * 0.3, y + s * 0.5 - th / 2, s * 0.15, th); ctx.fillRect(x + s * 0.55, y + s * 0.5 - th / 2, s * 0.15, th); return; }
+    const order = c.ny < -0.08 ? [0, 1, 2] : c.ny > 0.08 ? [2, 1, 0] : [1, 0, 2];
+    const solid = [false, false, false];
+    for (let k = 0; k < level; k++) solid[order[k]] = true;
+    const th = Math.max(1, s * 0.12), x1 = x + s * 0.12, x2 = x + s * 0.88, g1 = x + s * 0.42, g2 = x + s * 0.58;
+    for (let k = 0; k < 3; k++) {
+      const yy = y + s * (0.24 + k * 0.26) - th / 2;
+      if (solid[k]) ctx.fillRect(x1, yy, x2 - x1, th);
+      else { ctx.fillRect(x1, yy, g1 - x1, th); ctx.fillRect(g2, yy, x2 - g2, th); }
+    }
+  } else if (id === 'water') {                             // · ~ ≈ ≋
+    if (!level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.08)); return; }
+    const g = Math.hypot(c.gx, c.gy);
+    const a = g > 0.02 ? Math.atan2(c.gy, c.gx) + Math.PI / 2 : 0.15;
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
+    ctx.lineWidth = Math.max(0.8, s * 0.09); ctx.lineCap = 'round';
+    ctx.beginPath();
+    for (let k = 0; k < level; k++) {
+      const oy = (k - (level - 1) / 2) * s * 0.24;
+      for (let q = 0; q <= 8; q++) {
+        const u = -0.42 + q * 0.105;
+        const px = u * s, py = oy + Math.sin(u * 7.5) * s * 0.1;
+        q ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
+      }
+    }
+    ctx.stroke(); ctx.restore();
+  } else if (id === 'arrow') {                             // ← ↖ ↑ ↗ → ↘ ↓ ↙
+    const g = Math.hypot(c.gx, c.gy);
+    if (c.bg || g < 0.04 || !level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.07)); return; }
+    const a = Math.round(Math.atan2(-c.gy, -c.gx) / (Math.PI / 4)) * (Math.PI / 4);
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
+    ctx.lineWidth = 0.6 + level * 0.45; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const L = s * 0.36, hd = s * 0.2;
+    ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(L, 0);
+    ctx.moveTo(L - hd, -hd); ctx.lineTo(L, 0); ctx.lineTo(L - hd, hd); ctx.stroke(); ctx.restore();
+  } else {                                                 // 丶 冫 氵 汐 沙 波 浪 潮 濤
+    ctx.fillText(HANZI[c.bg ? 0 : level], x + s / 2, y + s / 2 + s * 0.04);
+  }
+}
+
+function drawLegend(p, lc, W, H) {
+  const st = p.st, n = st.n, s = Math.min(H, W / n);
+  lc.clearRect(0, 0, W, H);
+  lc.textAlign = 'center'; lc.textBaseline = 'middle';
+  lc.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
+  const ink = getComputedStyle(document.body).color || '#888';
+  for (let k = 0; k < n; k++) {
+    const t = n > 1 ? k / (n - 1) : 1;
+    const v = LO + (HI - LO) * t;
+    lc.fillStyle = lc.strokeStyle = ink;
+    lc.globalAlpha = 0.35 + 0.65 * t;
+    const c = {v, gx: 0.5, gy: -0.4, ny: -0.5, sub: [v, v, v, v], bg: false};
+    draw(lc, st.id, W - (n - k) * s, (H - s) / 2, s, k, c, 0.5);
+  }
+  lc.globalAlpha = 1;
+}
+
+/* ---------- loop ---------- */
+let dirty = true, t0 = performance.now(), last = 0;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const io = new IntersectionObserver(es => { for (const e of es) { const p = panels.find(q => q.cv === e.target); if (p) p.visible = e.isIntersecting; } });
+for (const p of panels) io.observe(p.cv);
+const ro = new ResizeObserver(() => { for (const p of panels) size(p); dirty = true; });
+ro.observe(grid);
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 1000 / 30) return;                        // 30 fps is plenty for this
+  last = now;
+  if (still && !dirty) return;
+  pose(still ? 6 : (now - t0) / 1000);
+  for (const p of panels) if (p.visible && p.W) render(p);
+  dirty = false;
+}
+setLight(light.px, light.py);
+for (const p of panels) size(p);
+requestAnimationFrame(frame);
+
+/* light pad */
+const pad = document.getElementById('pad');
+let drag = false;
+const padMove = e => {
+  const r = pad.getBoundingClientRect();
+  setLight(((e.clientX - r.left) / r.width * 2 - 1) / 0.8, ((e.clientY - r.top) / r.height * 2 - 1) / 0.8);
+};
+pad.addEventListener('pointerdown', e => { drag = true; pad.setPointerCapture(e.pointerId); padMove(e); });
+pad.addEventListener('pointermove', e => { if (drag) padMove(e); });
+pad.addEventListener('pointerup', () => { drag = false; });
+pad.addEventListener('keydown', e => {
+  const d = {ArrowLeft: [-0.08, 0], ArrowRight: [0.08, 0], ArrowUp: [0, -0.08], ArrowDown: [0, 0.08]}[e.key];
+  if (d) { e.preventDefault(); setLight(light.px + d[0], light.py + d[1]); }
+});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { for (const p of panels) size(p); });
+}
+</script>
+</body>
+</html>
