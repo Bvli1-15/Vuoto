@@ -18,6 +18,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500&text=%E4%B8%80%E4%B8%87%E4%B8%8A%E4%B8%8D%E4%B8%8E%E4%B8%A4%E4%B8%AA%E4%BC%97%E4%BC%BC%E5%85%89%E5%87%BA%E5%89%8D%E5%8D%83%E5%9B%9E%E5%A0%82%E5%A4%A9%E5%AD%90%E5%AD%A4%E5%AE%BF%E5%B0%BD%E5%B1%B1%E5%BA%A6%E5%BD%92%E6%83%8A%E6%97%A7%E6%97%B6%E6%9B%BE%E6%9C%88%E6%9D%A5%E6%9F%B3%E6%A0%91%E6%B1%A0%E6%B2%99%E6%B3%A5%E6%B8%85%E6%B8%9A%E7%87%95%E7%8E%8B%E7%99%BD%E7%9B%B8%E7%A7%8B%E7%BB%9D%E7%BF%A0%E8%90%BD%E8%9E%8D%E8%A1%8C%E8%AF%86%E8%B0%A2%E8%BE%B9%E8%BF%98%E9%80%81%E9%87%8C%E9%95%BF%E9%9B%81%E9%9C%9E%E9%9D%92%E9%A3%8E%E9%A3%9E%E9%AB%98%E9%B8%9F%E9%B8%A3%E9%B8%BF%E9%B9%82%E9%B9%9C%E9%B9%AD%E9%BB%84%E9%BD%90&display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500&text=%E4%B8%B6%E4%B8%80%E4%B9%99%E4%BA%86%E7%BE%BD%E9%B8%9F%E9%A3%9E&display=swap" rel="stylesheet">
 <style>
 /* VOICE  quiet, a sky with nothing in it but birds
@@ -67,6 +68,7 @@ const TAU = Math.PI * 2;
 // Supersamples per cell; cells are taller than wide.
 const SX = 3, SY = 4;
 const HAN = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+const SERIF = '"Noto Serif SC", "Songti SC", "STSong", "SimSun", serif';
 // Character styles. Each takes a cell's supersampled coverage and turns it into marks.
 //   ASCII  sparse glyphs on the feathered edge, dense glyphs inside (after ascii-sharks' SKIN_RAMP)
 //   V 字   the child's-drawing bird: v on the edge, w and W in the body
@@ -76,12 +78,20 @@ const HAN = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei
 //   几何   hollow rings, squares and diamonds in soft grey; a few solid ones in the darkest places
 //   线刻   engraving: hairlines laid along each bird's flight line, joining cell to cell
 //   汉字   丶 一 乙 了 羽 鸟 by stroke weight
-//   混搭   every bird keeps one of the eight
-const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '几何', '线刻', '汉字', '混搭'];
-const MIX = 8;
-const HANZI = 7;
+// Five drawn from the subject itself:
+//   连拍   chronophotography: each bird trails hairline outlines of its last exposures, a wingbeat fanned out
+//   留白   the sky is a faint field of marks and the birds are cut out of it, with a paper-cut shadow
+//   水墨   ink: dark body, pale wings, a wet wash dragged behind each bird
+//   诗行   each bird's wings spell a line of classical poetry about birds, read left to right
+//   星图   each bird is a constellation: head, shoulders, wingtips and tail joined by hairlines
+//   混搭   every bird keeps one of the first eight
+const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '几何', '线刻', '汉字', '连拍', '留白', '水墨', '诗行', '星图', '混搭'];
+const HANZI = 7, CHRONO = 8, LIUBAI = 9, INK = 10, POEM = 11, STAR = 12, MIX = 13;
+// Tang and Song lines (all long in the public domain), each with the bird it names.
+const POEMS = [['一行白鹭上青天', '鹭'], ['两个黄鹂鸣翠柳', '鹂'], ['落霞与孤鹜齐飞', '鹜'], ['渚清沙白鸟飞回', '鸟'], ['鸿雁长飞光不度', '雁'], ['长风万里送秋雁', '雁'], ['千山鸟飞绝', '鸟'], ['众鸟高飞尽', '鸟'], ['飞鸟相与还', '鸟'], ['月出惊山鸟', '鸟'], ['鸟宿池边树', '鸟'], ['泥融飞燕子', '燕'], ['旧时王谢堂前燕', '燕'], ['似曾相识燕归来', '燕']];
 // Grid: 'p' styles read on the fine grid; 'g' styles need room. k: minimum bird size in cells.
-const GRID = [['g', 6.4], ['g', 6.4], ['p', 0], ['p', 0], ['p', 0], ['g', 5.2], ['p', 7], ['g', 7.6], ['g', 6.4]];
+const GRID = [['g', 6.4], ['g', 6.4], ['p', 0], ['p', 0], ['p', 0], ['g', 5.2], ['p', 7], ['g', 7.6],
+  ['p', 9], ['p', 10], ['p', 0], ['g', 7.6], ['p', 0], ['g', 6.4]];
 const RAMPS = [
   [".'`,", ":;", "t%S", "X8%", "8#@"],
   ["`'.,", "~-", "v^", "wv", "WM"],
@@ -103,6 +113,10 @@ const PRESETS = {
 let P = PRESETS.dense;
 // The scene: graph paper and a far flock drawn as single marks that step from square to square.
 let paperOn = true, gridCol = '', farCols = [], G = 19, far = [], leads = [];
+let inkRGB = '35,35,35', fieldDirty = true, nextIdx = 0;
+const inkc = document.createElement('canvas'), ik = inkc.getContext('2d');
+const washc = document.createElement('canvas'), wx = washc.getContext('2d');
+const fieldc = document.createElement('canvas'), fx = fieldc.getContext('2d');
 try { paperOn = localStorage.getItem('ascii-birds-paper') !== '0'; } catch {}
 const pickPreset = () => { P = location.hash === '#large' ? PRESETS.large : PRESETS.dense; };
 const ptr = { x: 0, y: 0, active: false };
@@ -126,6 +140,8 @@ function palette() {
   const ink = dark ? [235, 232, 225] : [35, 35, 35];
   const paper = dark ? [10, 10, 11] : [248, 248, 246];
   const ic = ink.join(',');
+  inkRGB = ic;
+  fieldDirty = true;
   gridCol = `rgba(${ic},${dark ? 0.06 : 0.055})`;
   farCols = [`rgba(${ic},0.5)`, `rgba(${ic},0.32)`];
   styles = [];
@@ -152,6 +168,7 @@ function makeBird(i, x, y, ang) {
     d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
     freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
     alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 8,
+    idx: (nextIdx++ % 250) + 1, hist: [], ht: 0,
   };
 }
 
@@ -228,22 +245,49 @@ function stepFar(dt, t) {
   }
 }
 
-function drawFar() {
-  ctx.lineWidth = 1.2;
+// Far birds: little v's on the squares; holes in the 留白 field; points of light in the 星图.
+function drawFar(mode) {
   ctx.lineCap = 'butt';
   for (let k = 0; k < 2; k++) {
-    ctx.strokeStyle = farCols[k];
+    if (mode === 'hole') { ctx.strokeStyle = bg; ctx.lineWidth = 2.6; }
+    else { ctx.strokeStyle = ctx.fillStyle = farCols[k]; ctx.lineWidth = 1.2; }
     ctx.beginPath();
     for (const f of far) {
       if (f.tone !== k) continue;
       // Snap to the square, like a mark made on graph paper.
       const cx = (Math.floor(f.x / G) + 0.5) * G, cy = (Math.floor(f.y / G) + 0.5) * G;
+      if (mode === 'dot') {
+        const r = 0.8 + 0.5 * Math.abs(Math.sin(simT * 1.7 + f.seed));
+        ctx.moveTo(cx + r, cy); ctx.arc(cx, cy, r, 0, TAU);
+        continue;
+      }
       const e = Math.sin(f.ph) * f.amp, hw = G * 0.3, wy = cy - e * G * 0.17, my = cy + Math.abs(e) * G * 0.05;
       ctx.moveTo(cx - hw, wy); ctx.lineTo(cx, my); ctx.lineTo(cx + hw, wy);
     }
-    ctx.stroke();
+    if (mode === 'dot') ctx.fill(); else ctx.stroke();
   }
   ctx.lineCap = 'round';
+}
+
+// 留白: lay the field, then cut each bird out of it along its own outline. A faint shadow
+// down and to the right lifts the cut edge off the page, the way a paper-cut does.
+function drawLiubai() {
+  if (fieldDirty || fieldc.width !== cv.width || fieldc.height !== cv.height) buildField();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(fieldc, 0, 0);
+  const off = Math.max(1.2, U * 0.05);
+  for (const pass of [0, 1]) {
+    ctx.fillStyle = pass ? bg : `rgba(${inkRGB},0.13)`;
+    for (const b of birds) {
+      const L = U * b.size;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.translate(b.x + (pass ? 0 : off), b.y + (pass ? 0 : off * 1.3));
+      ctx.rotate(b.h); ctx.scale(L, L);
+      silhouette(ctx, b, b);
+    }
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (paperOn) drawFar('hole');
 }
 
 function resize() {
@@ -275,6 +319,9 @@ function resize() {
     if ((W < 600 ? 16 : 19) !== G) spawnFar();
   }
   paintPaper();
+  inkc.width = Math.max(1, Math.round(W / 2)); inkc.height = Math.max(1, Math.round(H / 2));
+  washc.width = Math.max(1, Math.round(W / 6)); washc.height = Math.max(1, Math.round(H / 6));
+  fieldDirty = true;
   if (reduce.matches) settle();
 }
 
@@ -352,6 +399,13 @@ function step(dt, t) {
     const want = !b.gliding || b.alarm > 0.15 ? 1 : 0;
     b.flap += (want - b.flap) * Math.min(1, dt * 3);
     b.ph += dt * b.freq * (1 + 0.8 * b.alarm) * TAU * (0.3 + 0.7 * b.flap);
+    // Exposures for the chronophotograph: one every 110 ms, the last five kept.
+    b.ht -= dt;
+    if (b.ht <= 0) {
+      b.ht = 0.11;
+      b.hist.push({ x: b.x, y: b.y, h: b.h, ph: b.ph, flap: b.flap, roll: b.roll });
+      if (b.hist.length > 5) b.hist.shift();
+    }
   }
 }
 
@@ -376,47 +430,174 @@ function startle(x, y) {
 }
 
 // ── drawing: silhouettes → supersampled coverage → glyphs ─────────────
-function drawBird(b) {
-  const L = U * b.size;
-  ox.setTransform(SX / cw, 0, 0, SY / ch, 0, 0);
-  ox.translate(b.x, b.y);
-  ox.rotate(b.h);
-  ox.scale(L, L);
-  const g = Math.round(b.d * 200);
-  const hd = Math.round((((b.h % Math.PI) + Math.PI) % Math.PI) / Math.PI * 255);
-  ox.fillStyle = `rgb(${g},${hd},${b.st * 30})`;
-  const f = b.flap, c = Math.cos(b.ph), s = Math.sin(b.ph);
-  // Seen from below: the wing looks shortest at the top and bottom of the stroke.
-  const span = 1 - f * 0.72 * (1 - Math.abs(c));
-  const tip = -0.3 + 0.14 * f * s;            // tip swings forward on the downstroke
-  const chord = 1 - 0.5 * f * Math.max(0, -s); // and folds narrower on the upstroke
+// Wing shape for one moment of the stroke. Seen from below, the wing looks shortest
+// at the top and bottom of the stroke; the tip swings forward on the downstroke
+// and the wing folds narrower on the upstroke.
+function wingPose(s) {
+  const f = s.flap, c = Math.cos(s.ph), sn = Math.sin(s.ph);
+  return { span: 1 - f * 0.72 * (1 - Math.abs(c)), tip: -0.3 + 0.14 * f * sn, chord: 1 - 0.5 * f * Math.max(0, -sn) };
+}
 
-  ox.beginPath(); ox.ellipse(0.02, 0, 0.34, 0.1, 0, 0, TAU); ox.fill();
-  ox.beginPath(); ox.arc(0.33, 0, 0.09, 0, TAU); ox.fill();
+// The silhouette in the bird's own frame (nose along +x, length 1), filled on context g.
+function silhouette(g, b, s, outline) {
+  const { span, tip, chord } = wingPose(s);
+  const paint = outline ? () => g.stroke() : () => g.fill();
+  g.beginPath(); g.ellipse(0.02, 0, 0.34, 0.1, 0, 0, TAU); paint();
+  g.beginPath(); g.arc(0.33, 0, 0.09, 0, TAU); paint();
   const notch = 0.05 + 0.12 * b.fork;
-  ox.beginPath();
-  ox.moveTo(-0.24, 0.045); ox.lineTo(-0.57, 0.12); ox.lineTo(-0.57 + notch, 0);
-  ox.lineTo(-0.57, -0.12); ox.lineTo(-0.24, -0.045); ox.closePath(); ox.fill();
+  g.beginPath();
+  g.moveTo(-0.24, 0.045); g.lineTo(-0.57, 0.12); g.lineTo(-0.57 + notch, 0);
+  g.lineTo(-0.57, -0.12); g.lineTo(-0.24, -0.045); g.closePath(); paint();
   for (const sd of [1, -1]) {
-    const S = 0.95 * span * (1 - sd * b.roll * 0.28);
-    ox.beginPath();
-    ox.moveTo(0.16, 0.05 * sd);
-    ox.quadraticCurveTo(0.26, 0.5 * S * sd, tip, S * sd);
-    ox.quadraticCurveTo(-0.06 - 0.16 * chord, 0.42 * S * sd, -0.18, 0.05 * sd);
-    ox.closePath(); ox.fill();
+    const S = 0.95 * span * (1 - sd * s.roll * 0.28);
+    g.beginPath();
+    g.moveTo(0.16, 0.05 * sd);
+    g.quadraticCurveTo(0.26, 0.5 * S * sd, tip, S * sd);
+    g.quadraticCurveTo(-0.06 - 0.16 * chord, 0.42 * S * sd, -0.18, 0.05 * sd);
+    g.closePath(); paint();
   }
 }
 
+// Into the coverage buffer: R = tone (depth, or age of an exposure), G = heading, B = style or bird id.
+function drawBird(b, s, tone) {
+  const L = U * b.size;
+  ox.setTransform(SX / cw, 0, 0, SY / ch, 0, 0);
+  ox.translate(s.x, s.y);
+  ox.rotate(s.h);
+  ox.scale(L, L);
+  const hd = Math.round((((s.h % Math.PI) + Math.PI) % Math.PI) / Math.PI * 255);
+  ox.fillStyle = `rgb(${tone},${hd},${style === MIX ? b.st * 30 : b.idx})`;
+  silhouette(ox, b, s);
+}
+
+// 连拍: the earlier exposures as hairline outlines, the bird itself solid, like a motion study.
+function drawChrono() {
+  for (const b of birds) {
+    const L = U * b.size, n = b.hist.length;
+    for (let i = 0; i < n; i++) {
+      const s = b.hist[i];
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.translate(s.x, s.y); ctx.rotate(s.h); ctx.scale(L, L);
+      ctx.lineWidth = 0.85 / L;
+      ctx.strokeStyle = `rgba(${inkRGB},${(0.14 + 0.1 * (i / Math.max(1, n - 1)) - 0.06 * b.d).toFixed(3)})`;
+      silhouette(ctx, b, s, true);
+    }
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.translate(b.x, b.y); ctx.rotate(b.h); ctx.scale(L, L);
+    ctx.fillStyle = `rgba(${inkRGB},${(0.82 - 0.45 * b.d).toFixed(2)})`;
+    silhouette(ctx, b, b);
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+
+// 水墨: silhouettes in ink at half resolution, plus a wash that fades a little each frame.
+function drawInk() {
+  ik.setTransform(1, 0, 0, 1, 0, 0);
+  ik.clearRect(0, 0, inkc.width, inkc.height);
+  const k = inkc.width / W;
+  for (const b of birds) {
+    const L = U * b.size;
+    ik.setTransform(k, 0, 0, k, 0, 0);
+    ik.translate(b.x, b.y); ik.rotate(b.h); ik.scale(L, L);
+    ik.fillStyle = `rgba(${inkRGB},${(0.78 - 0.5 * b.d).toFixed(2)})`;
+    silhouette(ik, b, b);
+  }
+  wx.setTransform(1, 0, 0, 1, 0, 0);
+  wx.globalCompositeOperation = 'destination-out';
+  wx.fillStyle = 'rgba(0,0,0,0.09)';
+  wx.fillRect(0, 0, washc.width, washc.height);
+  wx.globalCompositeOperation = 'source-over';
+  wx.globalAlpha = 0.24;
+  wx.drawImage(inkc, 0, 0, washc.width, washc.height);
+  wx.globalAlpha = 1;
+  ctx.imageSmoothingEnabled = true;
+  ctx.globalAlpha = 0.6;
+  ctx.drawImage(washc, 0, 0, W, H);
+  ctx.globalAlpha = 1;
+  ctx.drawImage(inkc, 0, 0, W, H);
+}
+
+// 星图: points in each bird's frame, joined like a constellation chart.
+function drawStars() {
+  const lines = [], stars = [];
+  for (const b of birds) {
+    const L = U * b.size, ca = Math.cos(b.h), sa = Math.sin(b.h);
+    const { span, tip } = wingPose(b);
+    const P = (lx, ly) => [b.x + (lx * ca - ly * sa) * L, b.y + (lx * sa + ly * ca) * L];
+    const head = P(0.36, 0), sh = P(0.06, 0), tail = P(-0.55, 0);
+    const Sl = 0.95 * span * (1 - b.roll * 0.28), Sr = 0.95 * span * (1 + b.roll * 0.28);
+    const el = P(0.14, 0.48 * Sl), tl = P(tip, Sl), er = P(0.14, -0.48 * Sr), tr = P(tip, -Sr);
+    const a = 0.55 - 0.35 * b.d;
+    lines.push(a, [tl, el, sh, er, tr], [head, sh, tail]);
+    const tw = 0.75 + 0.25 * Math.sin(simT * 2.6 + b.seed);
+    const r = (1.1 + 1.3 * (1 - b.d)) * (U / 30);
+    stars.push([head, r * 1.25 * tw, a], [tl, r * tw, a], [tr, r * tw, a], [tail, r * 0.8, a], [sh, r * 0.6, a]);
+  }
+  ctx.lineWidth = 0.7;
+  for (let i = 0; i < lines.length; i += 3) {
+    ctx.strokeStyle = `rgba(${inkRGB},${(lines[i] * 0.55).toFixed(2)})`;
+    ctx.beginPath();
+    for (const poly of [lines[i + 1], lines[i + 2]]) poly.forEach(([x, y], j) => (j ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
+  // Four-point sparkles with a dot at the heart.
+  for (const [[x, y], r, a] of stars) {
+    ctx.strokeStyle = ctx.fillStyle = `rgba(${inkRGB},${a.toFixed(2)})`;
+    ctx.lineWidth = Math.max(0.6, r * 0.32);
+    ctx.beginPath();
+    ctx.moveTo(x - r * 2.2, y); ctx.lineTo(x + r * 2.2, y);
+    ctx.moveTo(x, y - r * 2.2); ctx.lineTo(x, y + r * 2.2);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(x, y, r * 0.7, 0, TAU); ctx.fill();
+  }
+}
+
+// 留白: a field of marks, denser where an imagined cloud thickens. Built once per size and theme.
+function buildField() {
+  fieldDirty = false;
+  fieldc.width = cv.width; fieldc.height = cv.height;
+  fx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  fx.clearRect(0, 0, W, H);
+  // Halftone sky: dots on a staggered lattice, their size following a slow cloud.
+  const q = W < 600 ? 6 : 7;
+  fx.fillStyle = `rgba(${inkRGB},0.5)`;
+  fx.beginPath();
+  for (let j = 0, y = q / 2; y < H + q; j++, y += q * 0.87) {
+    for (let x = (j & 1) ? q / 2 : 0; x < W + q; x += q) {
+      let n = 0.55 + 0.3 * Math.sin(x * 0.0085 + Math.sin(y * 0.006) * 2.2) + 0.2 * Math.sin(y * 0.014 - x * 0.0042)
+        + 0.1 * Math.sin((x + y) * 0.027);
+      n = clamp(n, 0, 1);
+      const r = q * (0.07 + 0.2 * n);
+      fx.moveTo(x + r, y); fx.arc(x, y, r, 0, TAU);
+    }
+  }
+  fx.fill();
+}
+
 function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (style === LIUBAI) { ctx.fillStyle = bg; ctx.fillRect(0, 0, cv.width, cv.height); }
+  else ctx.drawImage(bgc, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.lineCap = 'round';
+  if (style === STAR) { if (paperOn) drawFar('dot'); drawStars(); return; }
+  if (paperOn && style !== LIUBAI) drawFar('v');
+  if (style === INK) { drawInk(); return; }
+  if (style === CHRONO) { drawChrono(); return; }
+  if (style === LIUBAI) { drawLiubai(); return; }
+
   ox.setTransform(1, 0, 0, 1, 0, 0);
   ox.clearRect(0, 0, oc.width, oc.height);
-  for (const b of birds) drawBird(b);
+  for (const b of birds) drawBird(b, b, Math.round(b.d * 200));
   const img = ox.getImageData(0, 0, oc.width, oc.height).data;
+  const byIdx = [];
+  const slots = new Map();
+  if (style === POEM) for (const b of birds) byIdx[b.idx] = b;
   const ow = oc.width, full = 255 * SX * SY, min = full * 0.07;
   const sm = new Uint16Array(SX * SY);
   // Marks are batched per colour, then drawn in one pass each.
-  const text = [[], []], dots = [], rects = [], segs = [], geoS = [], geoF = [];
-  for (let i = 0; i < styles.length; i++) { text[0][i] = []; text[1][i] = []; dots[i] = []; rects[i] = []; segs[i] = []; geoS[i] = []; geoF[i] = []; }
+  const text = [[], [], []], dots = [], rects = [], segs = [], geoS = [], geoF = [];
+  for (let i = 0; i < styles.length; i++) { text[0][i] = []; text[1][i] = []; text[2][i] = []; dots[i] = []; rects[i] = []; segs[i] = []; geoS[i] = []; geoF[i] = []; }
   const SOFT = 20, gr = Math.min(cw, ch) * 0.36;
 
   for (let r = 0; r < rows; r++) {
@@ -439,7 +620,7 @@ function render() {
       const st = style === MIX ? Math.min(7, Math.round(img[bp + 2] / 30)) : style;
       const x = c * cw, y = r * ch;
 
-      if (st === HANZI) {
+      if (st === HANZI || st === POEM) {
         // A hanzi is square: it takes two cells side by side.
         if (c & 1) continue;
         let A2 = A;
@@ -449,8 +630,31 @@ function render() {
         }
         const cv2 = A2 / (full * 2);
         const c2 = cv2 < 0.16 ? 0 : cv2 < 0.34 ? 1 : cv2 < 0.56 ? 2 : cv2 < 0.8 ? 3 : 4;
-        const set = HAN_RAMP[c2];
-        text[1][di * 5 + c2].push(set[hash(c, r) % set.length], x + cw, y + ch / 2);
+        if (st === HANZI) {
+          const set = HAN_RAMP[c2];
+          text[1][di * 5 + c2].push(set[hash(c, r) % set.length], x + cw, y + ch / 2);
+        } else {
+          // Across the wings, tip to tip, reads the bird's line; the head carries the bird it names.
+          const b = byIdx[img[bp + 2]];
+          if (!b || c2 === 0) continue;
+          const L = U * b.size, ca = Math.cos(b.h), sa = Math.sin(b.h), dx = x + cw - b.x, dy = y + ch / 2 - b.y;
+          const lx = (dx * ca + dy * sa) / L, ly = (-dx * sa + dy * ca) / L;
+          const line = POEMS[b.idx % POEMS.length][0];
+          let slot;
+          if (lx > 0.22 && Math.abs(ly) < 0.2) slot = line.length; // the head
+          else {
+            const S = 0.95 * wingPose(b).span + 0.05;
+            let u = clamp((ly + S) / (2 * S), 0, 0.999);
+            // Read left to right when the wings lie across the screen, top to bottom when they stand up.
+            const axx = -sa, axy = ca;
+            if (Math.abs(axx) > Math.abs(axy) ? axx < 0 : axy < 0) u = 0.999 - u;
+            slot = (u * line.length) | 0;
+          }
+          const key = b.idx * 16 + slot;
+          let g = slots.get(key);
+          if (!g) slots.set(key, (g = { b, slot, x: 0, y: 0, n: 0, d: di, c: 0 }));
+          g.x += x + cw; g.y += y + ch / 2; g.n++; g.c = Math.max(g.c, c2);
+        }
       } else if (st === 0 || st === 1) {
         const set = RAMPS[st][ci];
         text[0][si].push(set[hash(c, r) % set.length], x + cw / 2, y + ch / 2);
@@ -497,21 +701,20 @@ function render() {
     }
   }
 
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.drawImage(bgc, 0, 0);
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  if (paperOn) drawFar();
+  for (const g of slots.values()) {
+    const [line, name] = POEMS[g.b.idx % POEMS.length];
+    text[2][g.d * 5 + Math.max(2, g.c)].push(g.slot === line.length ? name : line[g.slot], g.x / g.n, g.y / g.n);
+  }
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineCap = 'round';
   const hair = Math.max(0.7, cw * 0.11);
-  const fonts = [`600 ${Math.round(ch * 0.74)}px ${FONT}`, `500 ${Math.round(Math.min(ch * 0.95, cw * 1.9))}px ${HAN}`];
+  const fonts = [`600 ${Math.round(ch * 0.74)}px ${FONT}`, `500 ${Math.round(Math.min(ch * 0.95, cw * 1.9))}px ${HAN}`, `500 ${Math.round(Math.min(ch * 1.0, cw * 1.95))}px ${SERIF}`];
   for (let i = 0; i < styles.length; i++) {
     const col = styles[i];
     ctx.fillStyle = col;
     ctx.strokeStyle = col;
-    for (let f = 0; f < 2; f++) {
+    for (let f = 0; f < 3; f++) {
       const list = text[f][i];
       if (!list.length) continue;
       ctx.font = fonts[f];
@@ -600,7 +803,8 @@ paperBtn.addEventListener('click', () => setPaper(!paperOn));
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const n = parseInt(e.key, 10);
-  if (n >= 1 && n <= STYLES.length) setStyle(n - 1);
+  if (n >= 1 && n <= 9) setStyle(n - 1);
+  else if (e.key === '0') setStyle(9);
   else if (e.key === 's' || e.key === 'S') setStyle(style + 1);
   else if (e.key === 'g' || e.key === 'G') setPaper(!paperOn);
 });
@@ -615,6 +819,7 @@ const sizeObs = new ResizeObserver(() => { resize(); render(); });
 sizeObs.observe(cv);
 document.fonts?.load(`600 12px "Geist Mono"`).then(() => render()).catch(() => {});
 document.fonts?.load(`500 12px "Noto Sans SC"`, '鸟羽').then(() => render()).catch(() => {});
+document.fonts?.load(`500 12px "Noto Serif SC"`, '一行白鹭').then(() => render()).catch(() => {});
 
 pickPreset();
 pillName.textContent = STYLES[style];
