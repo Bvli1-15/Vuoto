@@ -74,19 +74,18 @@ const TYPEFONT = '"Courier Prime", "Courier New", Courier, monospace';
 //   方块   quarter-cell blocks, so each cell carries four pixels of the shape
 //   网点   halftone: one round dot per cell, its area following the coverage
 //   线刻   engraving: hairlines laid along each bird's flight line, joining cell to cell
-// Three made for this flock, still built cell by cell on the grid:
-//   十字绣 cross-stitch on square cells laid over the graph paper; half stitches follow the edge
+// Two made for this flock, still built cell by cell on the grid:
 //   打字机 typewriter art: uneven ribbon, letters a hair out of line, the darkest places struck twice
 //   气流图 a wind vane in every square; wingbeats stir the air and leave turning wakes at the wingtips
 // Two that leave the grid:
 //   留白   the sky is a halftone field and the birds are cut out of it, with a paper-cut shadow
 //   水墨   ink: dark body, pale wings, a wet wash dragged behind each bird
-//   混搭   every bird keeps one of the first eight
-const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '线刻', '十字绣', '打字机', '气流图', '留白', '水墨', '混搭'];
-const ENGRAVE = 5, STITCH = 6, TYPEW = 7, WIND = 8, LIUBAI = 9, INK = 10, MIX = 11;
+//   混搭   every bird keeps one of the first seven
+const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '线刻', '打字机', '气流图', '留白', '水墨', '混搭'];
+const ENGRAVE = 5, TYPEW = 6, WIND = 7, LIUBAI = 8, INK = 9, MIX = 10;
 // Grid: 'p' fine cells, 'g' roomy cells, 's' square cells, two to each square of the graph paper.
 // k: the smallest a bird may be, in cells.
-const GRID = [['g', 6.4], ['g', 6.4], ['p', 0], ['p', 0], ['p', 0], ['p', 7], ['s', 16], ['g', 7.4],
+const GRID = [['g', 6.4], ['g', 6.4], ['p', 0], ['p', 0], ['p', 0], ['p', 7], ['g', 7.4],
   ['s', 6.5], ['p', 10], ['p', 0], ['g', 6.4]];
 const RAMPS = [
   [".'`,", ":;", "t%S", "X8%", "8#@"],
@@ -112,7 +111,7 @@ let P = PRESETS.dense;
 // The scene: graph paper and a far flock drawn as single marks that step from square to square.
 let paperOn = true, gridCol = '', farCols = [], G = 19, far = [], leads = [];
 let inkRGB = '35,35,35', fieldDirty = true, nextIdx = 0, windCols = [];
-let wake = [], fu = new Float32Array(0), fv = new Float32Array(0), thread = null, holeCol = '';
+let wake = [], fu = new Float32Array(0), fv = new Float32Array(0);
 const inkc = document.createElement('canvas'), ik = inkc.getContext('2d');
 const washc = document.createElement('canvas'), wx = washc.getContext('2d');
 const fieldc = document.createElement('canvas'), fx = fieldc.getContext('2d');
@@ -144,15 +143,6 @@ function palette() {
   gridCol = `rgba(${ic},${dark ? 0.06 : 0.055})`;
   farCols = [`rgba(${ic},0.5)`, `rgba(${ic},0.32)`];
   windCols = [0, 1, 2, 3, 4].map(k => `rgba(${ic},${(0.09 + 0.12 * k).toFixed(2)})`);
-  // 十字绣: an indigo-grey thread, paler for the far birds; the outline in a darker strand.
-  const tb = dark ? [196, 206, 228] : [56, 66, 92];
-  const mixc = (k, a) => `rgba(${tb.map((v, i) => Math.round(v + (paper[i] - v) * k)).join(',')},${a})`;
-  thread = {
-    under: [0, 1, 2, 3].map(d => mixc(0.3 + d * 0.16, 0.9)),
-    top: [0, 1, 2, 3].map(d => mixc(0.06 + d * 0.16, 1)),
-    back: [0, 1, 2, 3].map(d => mixc(-0.15 + d * 0.18, 0.95)),
-  };
-  holeCol = `rgba(${ic},${dark ? 0.16 : 0.13})`;
   styles = [];
   // 4 depth bands × 5 coverage bands. Far birds fade toward the paper.
   for (let d = 0; d < 4; d++) for (let c = 0; c < 5; c++) {
@@ -176,7 +166,7 @@ function makeBird(i, x, y, ang) {
     x, y, vx: Math.cos(ang) * s, vy: Math.sin(ang) * s, h: ang,
     d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
     freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
-    alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 8,
+    alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 7,
     vt: Math.random() * 0.07,
   };
 }
@@ -233,15 +223,6 @@ function paintPaper() {
   bx.fillStyle = bg;
   bx.fillRect(0, 0, bgc.width, bgc.height);
   if (!paperOn) return;
-  if (style === STITCH) {
-    // Aida cloth: a small hole at every corner where the stitches meet.
-    bx.fillStyle = holeCol;
-    const r = Math.max(0.8, 0.75 * dpr), sp = cw * dpr;
-    bx.beginPath();
-    for (let y = 0; y < bgc.height + sp; y += sp) for (let x = 0; x < bgc.width + sp; x += sp) { bx.moveTo(x + r, y); bx.arc(x, y, r, 0, TAU); }
-    bx.fill();
-    return;
-  }
   const step = G * dpr;
   bx.fillStyle = gridCol;
   for (let x = Math.round(step); x < bgc.width; x = Math.round(x + step)) bx.fillRect(x, 0, 1, bgc.height);
@@ -307,10 +288,10 @@ function resize() {
   const nw = cv.clientWidth, nh = cv.clientHeight;
   if (!nw || !nh) return;
   dpr = Math.min(devicePixelRatio || 1, 2);
-  // Dot, block and halftone styles read fine on a fine grid; letters need room; stitches and
-  // wind vanes sit on square cells, two to each square of the graph paper.
+  // Dot, block and halftone styles read fine on a fine grid; letters need room; wind vanes
+  // sit on square cells, two to each square of the graph paper.
   const kind = GRID[style][0];
-  if (kind === 's') cw = ch = (nw < 600 ? 16 : 19) / (style === STITCH ? 3 : 2);
+  if (kind === 's') cw = ch = (nw < 600 ? 16 : 19) / 2;
   else {
     cw = kind === 'p' ? clamp(Math.round(nw / P.cell), P.cmin, P.cmax) : clamp(Math.round(nw / P.gcell), P.gcmin, P.gcmax);
     ch = Math.round(cw * 1.45);
@@ -656,8 +637,6 @@ function render() {
   // Marks are batched per colour, then drawn in one pass each.
   const text = [], dots = [], rects = [], segs = [], typed = [];
   for (let i = 0; i < styles.length; i++) { text[i] = []; dots[i] = []; rects[i] = []; segs[i] = []; }
-  const stU = [[], [], [], []], stT = [[], [], [], []];
-  const cmap = style === STITCH ? new Int8Array(cols * rows).fill(-1) : null;
   const SOFT = 20;
 
   for (let r = 0; r < rows; r++) {
@@ -677,7 +656,7 @@ function render() {
       const ci = cov < 0.16 ? 0 : cov < 0.34 ? 1 : cov < 0.56 ? 2 : cov < 0.8 ? 3 : 4;
       const di = Math.min(3, Math.round(tone * 3));
       const si = di * 5 + ci;
-      const st = style === MIX ? Math.min(7, Math.round(img[bp + 2] / 30)) : style;
+      const st = style === MIX ? Math.min(6, Math.round(img[bp + 2] / 30)) : style;
       const x = c * cw, y = r * ch;
 
       if (st === 0 || st === 1) {
@@ -706,15 +685,6 @@ function render() {
         if (!any) rects[si].push(x + cw * 0.35, y + ch * 0.4, cw * 0.3, ch * 0.2);
       } else if (st === 4) {
         dots[si].push(x + cw / 2, y + ch / 2, Math.sqrt(cov) * Math.min(cw, ch) * 0.54);
-      } else if (st === STITCH) {
-        // Whole crosses only, each inside its square with cloth showing between: the under leg /
-        // in a lighter strand, the top leg \ over it. Thin edges are left unstitched; the outline
-        // is backstitched afterwards.
-        if (cov < 0.3) continue;
-        const cx0 = x + cw / 2, cy0 = y + ch / 2, h = cw * 0.29;
-        stU[di].push(cx0 - h, cy0 + h, cx0 + h, cy0 - h);
-        stT[di].push(cx0 - h, cy0 - h, cx0 + h, cy0 + h);
-        if (cmap) cmap[r * cols + c] = di;
       } else if (st === TYPEW) {
         // Uneven ribbon, each key a hair off its place, each line a hair off its baseline.
         const hs = hash(c, r);
@@ -770,7 +740,6 @@ function render() {
       ctx.stroke();
     }
   }
-  if (stU[0].length + stU[1].length + stU[2].length + stU[3].length) drawStitches(stU, stT, cmap);
   if (typed.length) {
     // Each strike is printed twice: the letter, and a faint bleed of ink a fraction to the side.
     ctx.font = `400 ${Math.round(ch * 0.84)}px ${TYPEFONT}`;
@@ -783,39 +752,6 @@ function render() {
     }
     ctx.globalAlpha = 1;
   }
-}
-
-// 十字绣: under legs, then top legs, then a backstitch along every edge between stitched and bare
-// cloth, then a French knot for each eye.
-function drawStitches(stU, stT, cmap) {
-  const segsOf = (list) => { ctx.beginPath(); for (let j = 0; j < list.length; j += 4) { ctx.moveTo(list[j], list[j + 1]); ctx.lineTo(list[j + 2], list[j + 3]); } ctx.stroke(); };
-  ctx.lineCap = 'butt';
-  ctx.lineWidth = Math.max(1, cw * 0.17);
-  for (let d = 3; d >= 0; d--) { ctx.strokeStyle = thread.under[d]; segsOf(stU[d]); }
-  for (let d = 3; d >= 0; d--) { ctx.strokeStyle = thread.top[d]; segsOf(stT[d]); }
-  if (cmap) {
-    const back = [[], [], [], []];
-    for (let r = 0, i = 0; r < rows; r++) for (let c = 0; c < cols; c++, i++) {
-      const d = cmap[i];
-      if (d < 0) continue;
-      const x = c * cw, y = r * ch;
-      if (c === 0 || cmap[i - 1] < 0) back[d].push(x, y, x, y + ch);
-      if (c === cols - 1 || cmap[i + 1] < 0) back[d].push(x + cw, y, x + cw, y + ch);
-      if (r === 0 || cmap[i - cols] < 0) back[d].push(x, y, x + cw, y);
-      if (r === rows - 1 || cmap[i + cols] < 0) back[d].push(x, y + ch, x + cw, y + ch);
-    }
-    ctx.lineCap = 'round';
-    ctx.lineWidth = Math.max(0.8, cw * 0.12);
-    for (let d = 3; d >= 0; d--) { ctx.strokeStyle = thread.back[d]; segsOf(back[d]); }
-    for (const b of birds) {
-      if (b.d > 0.75) continue;
-      const L = U * b.size, hx = b.x + Math.cos(b.h) * 0.3 * L, hy = b.y + Math.sin(b.h) * 0.3 * L;
-      const kx = Math.round(hx / cw) * cw, ky = Math.round(hy / ch) * ch;
-      ctx.fillStyle = thread.back[Math.min(3, Math.round(b.d * 3))];
-      ctx.beginPath(); ctx.arc(kx, ky, Math.max(1.2, cw * 0.28), 0, TAU); ctx.fill();
-    }
-  }
-  ctx.lineCap = 'round';
 }
 
 function setStyle(i) {
