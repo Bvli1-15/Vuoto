@@ -67,17 +67,20 @@ const HAN = '"Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei
 //   点阵   a 2×4 dot matrix per cell, read straight off the supersamples
 //   方块   quarter-cell blocks, so each cell carries four pixels of the shape
 //   网点   halftone: one round dot per cell, its area following the coverage
-//   羽线   short strokes along the wing edge, along the flight line inside
+//   几何   hollow rings, squares and diamonds in soft grey; a few solid ones in the darkest places
+//   线刻   engraving: hairlines laid along each bird's flight line, joining cell to cell
 //   汉字   丶 一 乙 了 羽 鸟 by stroke weight
-//   混搭   every bird keeps one of the seven
-const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '羽线', '汉字', '混搭'];
-const MIX = 7;
+//   混搭   every bird keeps one of the eight
+const STYLES = ['ASCII', 'V 字', '点阵', '方块', '网点', '几何', '线刻', '汉字', '混搭'];
+const MIX = 8;
+const HANZI = 7;
+// Grid: 'p' styles read on the fine grid; 'g' styles need room. k: minimum bird size in cells.
+const GRID = [['g', 6.4], ['g', 6.4], ['p', 0], ['p', 0], ['p', 0], ['g', 5.2], ['p', 7], ['g', 7.6], ['g', 6.4]];
 const RAMPS = [
   [".'`,", ":;", "t%S", "X8%", "8#@"],
   ["`'.,", "~-", "v^", "wv", "WM"],
-  null, null, null, null,
-  ["丶", "一", "乙了", "羽飞", "鸟"],
 ];
+const HAN_RAMP = ["丶", "一", "乙了", "羽飞", "鸟"];
 // Braille-style dot order is irrelevant here; these are just the 2×4 positions.
 const DOT_ROWS = 4;
 let style = 0;
@@ -120,6 +123,12 @@ function palette() {
     const col = ink.map((v, i) => Math.round(v + (paper[i] - v) * k)).join(',');
     styles.push(`rgba(${col},${(0.5 + 0.5 * (c / 4)).toFixed(2)})`);
   }
+  // A softer set for the fine-line styles: graphite, not ink.
+  for (let d = 0; d < 4; d++) for (let c = 0; c < 5; c++) {
+    const k = 0.18 + (d / 3) * 0.45;
+    const col = ink.map((v, i) => Math.round(v + (paper[i] - v) * k)).join(',');
+    styles.push(`rgba(${col},${(0.42 + 0.48 * (c / 4)).toFixed(2)})`);
+  }
 }
 
 function makeBird(i, x, y, ang) {
@@ -130,7 +139,7 @@ function makeBird(i, x, y, ang) {
     x, y, vx: Math.cos(ang) * s, vy: Math.sin(ang) * s, h: ang,
     d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
     freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
-    alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 7,
+    alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100, st: i % 8,
   };
 }
 
@@ -167,7 +176,7 @@ function resize() {
   if (!nw || !nh) return;
   dpr = Math.min(devicePixelRatio || 1, 2);
   // Dot, block and halftone styles read fine on a fine grid; letters and hanzi need room.
-  const pixelish = style >= 2 && style <= 4;
+  const pixelish = GRID[style][0] === 'p';
   cw = pixelish ? clamp(Math.round(nw / P.cell), P.cmin, P.cmax) : clamp(Math.round(nw / P.gcell), P.gcmin, P.gcmax);
   ch = Math.round(cw * 1.45);
   cols = Math.ceil(nw / cw);
@@ -180,7 +189,7 @@ function resize() {
   W = nw; H = nh;
   U0 = clamp(Math.max(Math.min(W, H) * P.u, Math.sqrt(W * H) * P.us), P.umin, P.umax);
   // Each bird should span at least ~12 marks: letters need bigger birds than dots, hanzi bigger still.
-  const k = pixelish ? 0 : style === 6 ? 7.6 : 6.4;
+  const k = GRID[style][1];
   const pu = U;
   U = Math.max(U0, Math.min(cw * k, P.umax * 1.8));
   if (!birds.length || !ow) spawn();
@@ -289,7 +298,7 @@ function drawBird(b) {
   ox.scale(L, L);
   const g = Math.round(b.d * 200);
   const hd = Math.round((((b.h % Math.PI) + Math.PI) % Math.PI) / Math.PI * 255);
-  ox.fillStyle = `rgb(${g},${hd},${b.st * 36})`;
+  ox.fillStyle = `rgb(${g},${hd},${b.st * 30})`;
   const f = b.flap, c = Math.cos(b.ph), s = Math.sin(b.ph);
   // Seen from below: the wing looks shortest at the top and bottom of the stroke.
   const span = 1 - f * 0.72 * (1 - Math.abs(c));
@@ -320,9 +329,9 @@ function render() {
   const ow = oc.width, full = 255 * SX * SY, min = full * 0.07;
   const sm = new Uint16Array(SX * SY);
   // Marks are batched per colour, then drawn in one pass each.
-  const text = [[], [], []], dots = [], rects = [], segs = [];
-  for (let i = 0; i < styles.length; i++) { text[0][i] = []; text[1][i] = []; dots[i] = []; rects[i] = []; segs[i] = []; }
-  const lineLen = Math.min(cw, ch) * 1.25;
+  const text = [[], []], dots = [], rects = [], segs = [], geoS = [], geoF = [];
+  for (let i = 0; i < styles.length; i++) { text[0][i] = []; text[1][i] = []; dots[i] = []; rects[i] = []; segs[i] = []; geoS[i] = []; geoF[i] = []; }
+  const SOFT = 20, gr = Math.min(cw, ch) * 0.36;
 
   for (let r = 0; r < rows; r++) {
     const y0 = r * SY;
@@ -341,10 +350,10 @@ function render() {
       const ci = cov < 0.16 ? 0 : cov < 0.34 ? 1 : cov < 0.56 ? 2 : cov < 0.8 ? 3 : 4;
       const di = Math.min(3, Math.round(tone * 3));
       const si = di * 5 + ci;
-      const st = style === MIX ? Math.min(6, Math.round(img[bp + 2] / 36)) : style;
+      const st = style === MIX ? Math.min(7, Math.round(img[bp + 2] / 30)) : style;
       const x = c * cw, y = r * ch;
 
-      if (st === 6) {
+      if (st === HANZI) {
         // A hanzi is square: it takes two cells side by side.
         if (c & 1) continue;
         let A2 = A;
@@ -354,7 +363,7 @@ function render() {
         }
         const cv2 = A2 / (full * 2);
         const c2 = cv2 < 0.16 ? 0 : cv2 < 0.34 ? 1 : cv2 < 0.56 ? 2 : cv2 < 0.8 ? 3 : 4;
-        const set = RAMPS[6][c2];
+        const set = HAN_RAMP[c2];
         text[1][di * 5 + c2].push(set[hash(c, r) % set.length], x + cw, y + ch / 2);
       } else if (st === 0 || st === 1) {
         const set = RAMPS[st][ci];
@@ -382,14 +391,22 @@ function render() {
         if (!any) rects[si].push(x + cw * 0.35, y + ch * 0.4, cw * 0.3, ch * 0.2);
       } else if (st === 4) {
         dots[si].push(x + cw / 2, y + ch / 2, Math.sqrt(cov) * Math.min(cw, ch) * 0.54);
+      } else if (st === 5) {
+        const h = hash(c, r);
+        if (ci === 0) dots[SOFT + si].push(x + cw / 2, y + ch / 2, gr * 0.26);
+        else if (ci === 4 && h % 3 === 0) geoF[si].push(h % 4, x + cw / 2, y + ch / 2, gr * 0.9);
+        else geoS[(ci >= 3 ? 0 : SOFT) + si].push(h % 4, x + cw / 2, y + ch / 2, gr * (0.7 + 0.3 * cov));
       } else {
-        // Strokes: along the edge where coverage changes, along the flight line inside.
-        let gx = 0, gy = 0;
-        for (let row = 0; row < SY; row++) { gx += sm[row * 3 + 2] - sm[row * 3]; gy += (row < 2 ? -1 : 1) * (sm[row * 3] + sm[row * 3 + 1] + sm[row * 3 + 2]); }
-        gx /= SY * 255 * 2; gy /= SX * 255 * 4;
-        const ang = Math.hypot(gx, gy) > 0.12 ? Math.atan2(gy * ch, gx * cw) + Math.PI / 2 : (img[bp + 1] / 255) * Math.PI;
-        const l = lineLen * (0.55 + 0.45 * cov) / 2, dx = Math.cos(ang) * l, dy = Math.sin(ang) * l;
-        segs[si].push(x + cw / 2 - dx, y + ch / 2 - dy, x + cw / 2 + dx, y + ch / 2 + dy);
+        // Engraving: one direction per bird (its flight line), so neighbouring cells join into long hairlines.
+        const a = (img[bp + 1] / 255) * Math.PI, ca = Math.cos(a), sa = Math.sin(a);
+        const span = Math.min(Math.abs(ca) > 1e-3 ? cw / Math.abs(ca) : 1e9, Math.abs(sa) > 1e-3 ? ch / Math.abs(sa) : 1e9);
+        const l = span * (ci >= 2 ? 0.82 : ci === 1 ? 0.52 : 0.3), cx0 = x + cw / 2, cy0 = y + ch / 2;
+        segs[(ci >= 3 ? 0 : SOFT) + si].push(cx0 - ca * l, cy0 - sa * l, cx0 + ca * l, cy0 + sa * l);
+        // The odd cross-hatch in the darkest places, like a burr on the plate.
+        if (ci === 4 && hash(c, r) % 13 === 0) {
+          const t = Math.min(cw, ch) * 0.45;
+          segs[si].push(cx0 + sa * t, cy0 - ca * t, cx0 - sa * t, cy0 + ca * t);
+        }
       }
     }
   }
@@ -400,7 +417,7 @@ function render() {
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineCap = 'round';
-  ctx.lineWidth = Math.max(1, cw * 0.2);
+  const hair = Math.max(0.7, cw * 0.11);
   const fonts = [`600 ${Math.round(ch * 0.74)}px ${FONT}`, `500 ${Math.round(Math.min(ch * 0.95, cw * 1.9))}px ${HAN}`];
   for (let i = 0; i < styles.length; i++) {
     const col = styles[i];
@@ -422,10 +439,26 @@ function render() {
     for (let j = 0; j < list.length; j += 4) ctx.fillRect(list[j], list[j + 1], list[j + 2], list[j + 3]);
     list = segs[i];
     if (list.length) {
+      ctx.lineWidth = hair;
       ctx.beginPath();
       for (let j = 0; j < list.length; j += 4) { ctx.moveTo(list[j], list[j + 1]); ctx.lineTo(list[j + 2], list[j + 3]); }
       ctx.stroke();
     }
+    if (geoS[i].length) {
+      ctx.lineWidth = hair * 0.95;
+      ctx.beginPath(); shapes(geoS[i]); ctx.stroke();
+    }
+    if (geoF[i].length) { ctx.beginPath(); shapes(geoF[i]); ctx.fill(); }
+  }
+}
+
+// Rings (twice as common), squares and diamonds, added to the current path.
+function shapes(list) {
+  for (let j = 0; j < list.length; j += 4) {
+    const t = list[j], x = list[j + 1], y = list[j + 2], r = list[j + 3];
+    if (t < 2) { ctx.moveTo(x + r, y); ctx.arc(x, y, r, 0, TAU); }
+    else if (t === 2) { const q = r * 0.86; ctx.rect(x - q, y - q, q * 2, q * 2); }
+    else { const q = r * 1.15; ctx.moveTo(x, y - q); ctx.lineTo(x + q, y); ctx.lineTo(x, y + q); ctx.lineTo(x - q, y); ctx.closePath(); }
   }
 }
 
