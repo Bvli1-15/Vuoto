@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>字符鸟群</title>
+<!--
+  ascii-birds — a character flock.
+
+  Original idea and rendering method: stackedlol/ascii-sharks
+  https://github.com/stackedlol/ascii-sharks (commit fff1af0)
+  MIT License, Copyright (c) 2026 drewdi.
+  Borrowed: monospace cell grid, shapes rasterised cell-by-cell with
+  supersampled edges, sparse glyphs on the edge and dense glyphs inside,
+  graphite-on-paper / black palettes, boids flocking.
+  See THIRD_PARTY_NOTICES.md for details and the full upstream license.
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE  quiet, a sky with nothing in it but birds
+   IDEA   the ascii-sharks paper stage, with the sea swapped for sky
+   PICTURE one flock of glyph birds, flapping and gliding, full bleed
+   COLOUR/TYPE graphite #232323 on paper #f7f6f3; night: bone on black; Geist Mono 600
+   LAYOUT the canvas is the page; one faint hint at the bottom */
+:root{color-scheme:light dark;--bg:#f7f6f3;--ink:#232323}
+@media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--ink:#ebe8e1}}
+:root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--ink:#232323}
+:root[data-theme=dark]{color-scheme:dark;--bg:#0a0a0b;--ink:#ebe8e1}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:crosshair}
+.hint{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;color:var(--ink);opacity:.42;transition:opacity 1.4s;pointer-events:none;white-space:nowrap}
+.hint.gone{opacity:0}
+</style>
+</head>
+<body>
+<canvas id="sky" aria-label="由字符组成、会扇动翅膀的鸟群"></canvas>
+<div class="hint" id="hint">轻点天空，惊起鸟群</div>
+<script>
+{
+const cv = document.getElementById('sky');
+const ctx = cv.getContext('2d');
+const oc = document.createElement('canvas');
+const ox = oc.getContext('2d', { willReadFrequently: true });
+const hint = document.getElementById('hint');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+const darkQ = matchMedia('(prefers-color-scheme: dark)');
+const FONT = '"Geist Mono", ui-monospace, Menlo, monospace';
+const TAU = Math.PI * 2;
+// Supersamples per cell; cells are taller than wide.
+const SX = 3, SY = 4;
+// Sparse glyphs on the feathered edge, dense glyphs in the solid body (after SKIN_RAMP).
+const RAMP = [".'`,", ":;", "t%S", "X8%", "8#@"];
+
+let W = 0, H = 0, dpr = 1, cw = 8, ch = 12, cols = 0, rows = 0, U = 40;
+let birds = [], styles = [], bg = '#f7f6f3', simT = 0;
+const ptr = { x: 0, y: 0, active: false };
+
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+function hash(a, b) {
+  let h = (a * 374761393 + b * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return (h ^ (h >>> 16)) >>> 0;
+}
+
+function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === 'dark' : darkQ.matches;
+}
+function palette() {
+  const dark = isDark();
+  bg = dark ? '#0a0a0b' : '#f7f6f3';
+  const ink = dark ? [235, 232, 225] : [35, 35, 35];
+  const paper = dark ? [10, 10, 11] : [247, 246, 243];
+  styles = [];
+  // 4 depth bands × 5 coverage bands. Far birds fade toward the paper.
+  for (let d = 0; d < 4; d++) for (let c = 0; c < 5; c++) {
+    const k = (d / 3) * 0.5;
+    const col = ink.map((v, i) => Math.round(v + (paper[i] - v) * k)).join(',');
+    styles.push(`rgba(${col},${(0.5 + 0.5 * (c / 4)).toFixed(2)})`);
+  }
+}
+
+function spawn() {
+  const n = Math.round(clamp((W * H) / 52000, 8, 22));
+  const a0 = rnd(-0.5, 0.5) + (Math.random() < 0.5 ? 0 : Math.PI);
+  const r0 = Math.min(W, H) * 0.42;
+  birds = [];
+  for (let i = 0; i < n; i++) {
+    const d = Math.random() ** 1.3; // 0 near, 1 far
+    const ang = a0 + rnd(-0.35, 0.35);
+    const r = Math.sqrt(Math.random()) * r0, t = Math.random() * TAU;
+    const s = U * 2.2;
+    const gliding = Math.random() < 0.4;
+    birds.push({
+      x: W / 2 + Math.cos(t) * r * 1.4, y: H * 0.45 + Math.sin(t) * r * 0.8,
+      vx: Math.cos(ang) * s, vy: Math.sin(ang) * s, h: ang,
+      d, size: 1.15 - 0.5 * d, ph: Math.random() * TAU, flap: gliding ? 0 : 1,
+      freq: rnd(2.6, 3.6), gliding, burst: rnd(0.3, 2.5),
+      alarm: 0, nAlarm: 0, roll: 0, fork: Math.random(), seed: Math.random() * 100,
+    });
+  }
+  birds.sort((a, b) => b.d - a.d); // far birds first, near ones paint over them
+}
+
+function resize() {
+  const nw = cv.clientWidth, nh = cv.clientHeight;
+  if (!nw || !nh) return;
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  cw = clamp(Math.round(nw / 150), 6, 11);
+  ch = Math.round(cw * 1.45);
+  cols = Math.ceil(nw / cw);
+  rows = Math.ceil(nh / ch);
+  cv.width = Math.round(nw * dpr);
+  cv.height = Math.round(nh * dpr);
+  oc.width = cols * SX;
+  oc.height = rows * SY;
+  const ow = W, oh = H;
+  W = nw; H = nh;
+  U = clamp(Math.max(Math.min(W, H) * 0.1, Math.sqrt(W * H) * 0.085), 40, 84);
+  if (!birds.length || !ow) spawn();
+  else for (const b of birds) { b.x *= W / ow; b.y *= H / oh; }
+  if (reduce.matches) settle();
+}
+
+// ── flight: Reynolds boids + a slowly wandering lead point ────────────
+function step(dt, t) {
+  const R = U * 5, R2 = R * R, SEP = U * 2.9;
+  const tx = W * (0.5 + 0.16 * Math.sin(t * 0.09) + 0.05 * Math.sin(t * 0.23));
+  const ty = H * (0.46 + 0.12 * Math.sin(t * 0.13 + 1));
+  for (const b of birds) {
+    let sx = 0, sy = 0, avx = 0, avy = 0, cx = 0, cy = 0, n = 0, na = 0;
+    for (const o of birds) {
+      if (o === b) continue;
+      const dx = o.x - b.x, dy = o.y - b.y, d2 = dx * dx + dy * dy;
+      if (d2 > R2 || d2 < 1e-6) continue;
+      const d = Math.sqrt(d2);
+      if (d < SEP) { const k = (SEP - d) / SEP / d; sx -= dx * k; sy -= dy * k; }
+      avx += o.vx; avy += o.vy; cx += dx; cy += dy; n++;
+      if (o.alarm > na) na = o.alarm;
+    }
+    b.nAlarm = na;
+    let ax = sx * U * 9, ay = sy * U * 9;
+    if (n) {
+      const coh = 0.22 * (1 - 0.8 * b.alarm);
+      ax += (avx / n - b.vx) * 1.1 + (cx / n) * coh;
+      ay += (avy / n - b.vy) * 1.1 + (cy / n) * coh;
+    }
+    // The lead point keeps the flock in the sky: steer toward it, harder when far.
+    const cruise0 = U * 2.2;
+    const lx = tx - b.x, ly = ty - b.y, ld = Math.hypot(lx, ly) || 1;
+    const lw = 0.35 + 1.1 * Math.min(1, ld / (Math.min(W, H) * 0.45));
+    ax += ((lx / ld) * cruise0 - b.vx) * lw * 0.5;
+    ay += ((ly / ld) * cruise0 - b.vy) * lw * 0.5;
+    const wa = t * 0.7 + b.seed;
+    ax += Math.cos(wa * 1.3) * U * 0.6; ay += Math.sin(wa) * U * 0.6;
+    // Soft edges: near a wall, want to fly back inward.
+    const m = Math.min(U * 2.6, Math.min(W, H) * 0.22);
+    let ix = 0, iy = 0;
+    if (b.x < m) ix = (m - b.x) / m; else if (b.x > W - m) ix = -(b.x - (W - m)) / m;
+    if (b.y < m) iy = (m - b.y) / m; else if (b.y > H - m) iy = -(b.y - (H - m)) / m;
+    if (ix || iy) {
+      const e = Math.min(1, Math.hypot(ix, iy)), il = Math.hypot(ix, iy);
+      ax += ((ix / il) * cruise0 - b.vx) * e * 5;
+      ay += ((iy / il) * cruise0 - b.vy) * e * 5;
+    }
+    // The pointer is a hand in the sky.
+    if (ptr.active) {
+      const dx = b.x - ptr.x, dy = b.y - ptr.y, d = Math.hypot(dx, dy) || 1, pr = U * 2.4;
+      if (d < pr) {
+        const w = 1 - d / pr;
+        ax += (dx / d) * w * U * 16; ay += (dy / d) * w * U * 16;
+        b.alarm = Math.max(b.alarm, w * 0.45);
+      }
+    }
+    b.vx += ax * dt; b.vy += ay * dt;
+  }
+
+  for (const b of birds) {
+    // Alarm passes from bird to bird and fades.
+    b.alarm = Math.max(b.alarm * Math.exp(-dt * 0.8), b.nAlarm * 0.82 * Math.min(1, dt * 5));
+    const cruise = U * 2.2 * (1 + 0.9 * b.alarm) * (0.92 + 0.16 * (1 - b.d));
+    let sp = Math.hypot(b.vx, b.vy) || 1;
+    let ns = sp + (cruise - sp) * Math.min(1, dt * 0.9);
+    ns = clamp(ns, U * 1.3, cruise * 1.3);
+    b.vx *= ns / sp; b.vy *= ns / sp;
+    b.x += b.vx * dt; b.y += b.vy * dt;
+
+    const nh = Math.atan2(b.vy, b.vx), turn = wrap(nh - b.h) / dt;
+    b.h = nh;
+    b.roll += (clamp(turn * 0.35, -1, 1) - b.roll) * Math.min(1, dt * 4);
+
+    // Bursts of wingbeats, then a glide. A startled bird beats hard and fast.
+    b.burst -= dt;
+    if (b.burst <= 0) { b.gliding = !b.gliding; b.burst = b.gliding ? rnd(0.7, 2.2) : rnd(1.2, 3.2); }
+    const want = !b.gliding || b.alarm > 0.15 ? 1 : 0;
+    b.flap += (want - b.flap) * Math.min(1, dt * 3);
+    b.ph += dt * b.freq * (1 + 0.8 * b.alarm) * TAU * (0.3 + 0.7 * b.flap);
+  }
+}
+
+function startle(x, y) {
+  const r = U * 5;
+  for (const b of birds) {
+    const dx = b.x - x, dy = b.y - y, d = Math.hypot(dx, dy) || 1;
+    if (d > r) continue;
+    const w = 1 - d / r;
+    b.alarm = 1;
+    b.vx += (dx / d) * U * 3.2 * (0.4 + w);
+    b.vy += (dy / d) * U * 3.2 * (0.4 + w);
+    b.gliding = false; b.burst = rnd(1.5, 3);
+  }
+}
+
+// ── drawing: silhouettes → supersampled coverage → glyphs ─────────────
+function drawBird(b) {
+  const L = U * b.size;
+  ox.setTransform(SX / cw, 0, 0, SY / ch, 0, 0);
+  ox.translate(b.x, b.y);
+  ox.rotate(b.h);
+  ox.scale(L, L);
+  const g = Math.round(b.d * 200);
+  ox.fillStyle = `rgb(${g},${g},${g})`;
+  const f = b.flap, c = Math.cos(b.ph), s = Math.sin(b.ph);
+  // Seen from below: the wing looks shortest at the top and bottom of the stroke.
+  const span = 1 - f * 0.72 * (1 - Math.abs(c));
+  const tip = -0.3 + 0.14 * f * s;            // tip swings forward on the downstroke
+  const chord = 1 - 0.5 * f * Math.max(0, -s); // and folds narrower on the upstroke
+
+  ox.beginPath(); ox.ellipse(0.02, 0, 0.34, 0.1, 0, 0, TAU); ox.fill();
+  ox.beginPath(); ox.arc(0.33, 0, 0.09, 0, TAU); ox.fill();
+  const notch = 0.05 + 0.12 * b.fork;
+  ox.beginPath();
+  ox.moveTo(-0.24, 0.045); ox.lineTo(-0.57, 0.12); ox.lineTo(-0.57 + notch, 0);
+  ox.lineTo(-0.57, -0.12); ox.lineTo(-0.24, -0.045); ox.closePath(); ox.fill();
+  for (const sd of [1, -1]) {
+    const S = 0.95 * span * (1 - sd * b.roll * 0.28);
+    ox.beginPath();
+    ox.moveTo(0.16, 0.05 * sd);
+    ox.quadraticCurveTo(0.26, 0.5 * S * sd, tip, S * sd);
+    ox.quadraticCurveTo(-0.06 - 0.16 * chord, 0.42 * S * sd, -0.18, 0.05 * sd);
+    ox.closePath(); ox.fill();
+  }
+}
+
+function render() {
+  ox.setTransform(1, 0, 0, 1, 0, 0);
+  ox.clearRect(0, 0, oc.width, oc.height);
+  for (const b of birds) drawBird(b);
+  const img = ox.getImageData(0, 0, oc.width, oc.height).data;
+  const ow = oc.width, full = 255 * SX * SY, min = full * 0.07;
+
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+  ctx.font = `600 ${Math.round(ch * 0.74)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let last = -1;
+  for (let r = 0; r < rows; r++) {
+    const y0 = r * SY;
+    for (let c = 0; c < cols; c++) {
+      let A = 0, T = 0;
+      for (let yy = 0; yy < SY; yy++) {
+        let p = ((y0 + yy) * ow + c * SX) * 4;
+        for (let xx = 0; xx < SX; xx++, p += 4) {
+          const a = img[p + 3];
+          if (a) { A += a; T += a * img[p]; }
+        }
+      }
+      if (A < min) continue;
+      const cov = A / full, tone = T / A / 200;
+      const ci = cov < 0.16 ? 0 : cov < 0.34 ? 1 : cov < 0.56 ? 2 : cov < 0.8 ? 3 : 4;
+      const di = Math.min(3, Math.round(tone * 3));
+      const set = RAMP[ci];
+      const si = di * 5 + ci;
+      if (si !== last) { ctx.fillStyle = styles[si]; last = si; }
+      ctx.fillText(set[hash(c, r) % set.length], c * cw + cw / 2, r * ch + ch / 2);
+    }
+  }
+}
+
+// ── loop ──────────────────────────────────────────────────────────────
+const STEP = 1 / 60;
+let raf = 0, lastT = 0, acc = 0;
+function frame(now) {
+  raf = requestAnimationFrame(frame);
+  const t = now / 1000;
+  acc += Math.min(0.05, lastT ? t - lastT : 0);
+  lastT = t;
+  while (acc >= STEP) { step(STEP, simT); simT += STEP; acc -= STEP; }
+  render();
+}
+function start() {
+  cancelAnimationFrame(raf);
+  lastT = 0; acc = 0;
+  if (reduce.matches || document.hidden) { render(); return; }
+  raf = requestAnimationFrame(frame);
+}
+function settle() {
+  for (let i = 0; i < 180; i++) { step(STEP, simT); simT += STEP; }
+  render();
+}
+
+cv.addEventListener('pointermove', e => { ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = e.pointerType === 'mouse'; });
+cv.addEventListener('pointerleave', () => { ptr.active = false; });
+cv.addEventListener('pointerdown', e => {
+  startle(e.clientX, e.clientY);
+  hint.classList.add('gone');
+  if (reduce.matches) settle();
+});
+setTimeout(() => hint.classList.add('gone'), 7000);
+
+document.addEventListener('visibilitychange', start);
+reduce.addEventListener?.('change', start);
+darkQ.addEventListener?.('change', () => { palette(); render(); });
+const themeObs = new MutationObserver(() => { palette(); render(); });
+themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+const sizeObs = new ResizeObserver(() => { resize(); render(); });
+sizeObs.observe(cv);
+document.fonts?.load(`600 12px "Geist Mono"`).then(() => render()).catch(() => {});
+
+palette();
+resize();
+for (let i = 0; i < 90; i++) { step(STEP, simT); simT += STEP; }
+start();
+}
+</script>
+</body>
+</html>
