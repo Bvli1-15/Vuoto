@@ -56,6 +56,14 @@ const RAMP = [".'`,", ":;", "t%S", "X8%", "8#@"];
 
 let W = 0, H = 0, dpr = 1, cw = 8, ch = 12, cols = 0, rows = 0, U = 40;
 let birds = [], styles = [], bg = '#f7f6f3', simT = 0;
+// Two flocks: the default is small and dense, like a far-off flock of pigeons;
+// #large is the first version, fewer and bigger birds.
+const PRESETS = {
+  dense: { cell: 240, cmin: 4, cmax: 6, u: 0.04, us: 0.032, umin: 22, umax: 34, area: 14000, nmin: 24, nmax: 72, sep: 2.6, R: 5, coh: 0.26 },
+  large: { cell: 150, cmin: 6, cmax: 11, u: 0.1, us: 0.085, umin: 40, umax: 84, area: 52000, nmin: 8, nmax: 22, sep: 2.9, R: 5, coh: 0.22 },
+};
+let P = PRESETS.dense;
+const pickPreset = () => { P = location.hash === '#large' ? PRESETS.large : PRESETS.dense; };
 const ptr = { x: 0, y: 0, active: false };
 
 const rnd = (a, b) => a + Math.random() * (b - a);
@@ -86,7 +94,7 @@ function palette() {
 }
 
 function spawn() {
-  const n = Math.round(clamp((W * H) / 52000, 8, 22));
+  const n = Math.round(clamp((W * H) / P.area, P.nmin, P.nmax));
   const a0 = rnd(-0.5, 0.5) + (Math.random() < 0.5 ? 0 : Math.PI);
   const r0 = Math.min(W, H) * 0.42;
   birds = [];
@@ -111,7 +119,7 @@ function resize() {
   const nw = cv.clientWidth, nh = cv.clientHeight;
   if (!nw || !nh) return;
   dpr = Math.min(devicePixelRatio || 1, 2);
-  cw = clamp(Math.round(nw / 150), 6, 11);
+  cw = clamp(Math.round(nw / P.cell), P.cmin, P.cmax);
   ch = Math.round(cw * 1.45);
   cols = Math.ceil(nw / cw);
   rows = Math.ceil(nh / ch);
@@ -121,7 +129,7 @@ function resize() {
   oc.height = rows * SY;
   const ow = W, oh = H;
   W = nw; H = nh;
-  U = clamp(Math.max(Math.min(W, H) * 0.1, Math.sqrt(W * H) * 0.085), 40, 84);
+  U = clamp(Math.max(Math.min(W, H) * P.u, Math.sqrt(W * H) * P.us), P.umin, P.umax);
   if (!birds.length || !ow) spawn();
   else for (const b of birds) { b.x *= W / ow; b.y *= H / oh; }
   if (reduce.matches) settle();
@@ -129,7 +137,7 @@ function resize() {
 
 // ── flight: Reynolds boids + a slowly wandering lead point ────────────
 function step(dt, t) {
-  const R = U * 5, R2 = R * R, SEP = U * 2.9;
+  const R = U * P.R, R2 = R * R, SEP = U * P.sep;
   const tx = W * (0.5 + 0.16 * Math.sin(t * 0.09) + 0.05 * Math.sin(t * 0.23));
   const ty = H * (0.46 + 0.12 * Math.sin(t * 0.13 + 1));
   for (const b of birds) {
@@ -146,7 +154,7 @@ function step(dt, t) {
     b.nAlarm = na;
     let ax = sx * U * 9, ay = sy * U * 9;
     if (n) {
-      const coh = 0.22 * (1 - 0.8 * b.alarm);
+      const coh = P.coh * (1 - 0.8 * b.alarm);
       ax += (avx / n - b.vx) * 1.1 + (cx / n) * coh;
       ay += (avy / n - b.vy) * 1.1 + (cy / n) * coh;
     }
@@ -316,6 +324,7 @@ cv.addEventListener('pointerdown', e => {
 setTimeout(() => hint.classList.add('gone'), 7000);
 
 document.addEventListener('visibilitychange', start);
+addEventListener('hashchange', () => { pickPreset(); W = 0; birds = []; resize(); render(); });
 reduce.addEventListener?.('change', start);
 darkQ.addEventListener?.('change', () => { palette(); render(); });
 const themeObs = new MutationObserver(() => { palette(); render(); });
@@ -324,6 +333,7 @@ const sizeObs = new ResizeObserver(() => { resize(); render(); });
 sizeObs.observe(cv);
 document.fonts?.load(`600 12px "Geist Mono"`).then(() => render()).catch(() => {});
 
+pickPreset();
 palette();
 resize();
 for (let i = 0; i < 90; i++) { step(STEP, simT); simT += STEP; }
