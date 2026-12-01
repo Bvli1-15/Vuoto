@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>鸟群</title>
+<style>
+/* VOICE: 黄昏、安静、开阔
+   IDEA: 一群鸟在暮色里飞，用字符画，光从左下方的落日照过来
+   PICTURE: 整屏字符画，灰阶光照，鸟的翅膀扇动时明暗跟着变
+   COLOUR and TYPE: 只有灰阶；标题用宋体
+   LAYOUT: 画面铺满，标题和提示压在左下，风格切换在右下 */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0e0e0e;color:#d8d8d8;overflow:hidden;font:15px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+.cap{position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));pointer-events:none}
+.cap h1{margin:0;font:600 clamp(24px,5vw,34px)/1.1 "Songti SC","Noto Serif SC","Noto Serif CJK SC",serif;color:#e6e6e6}
+.cap p{margin:6px 0 0;color:#7c7c7c;font-size:14px}
+button{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));min-height:44px;padding:0 16px;border-radius:22px;border:1px solid #3a3a3a;background:rgba(20,20,20,.82);color:#e0e0e0;font:15px/1 inherit;font-family:inherit;cursor:pointer;backdrop-filter:blur(6px)}
+button:focus-visible{outline:2px solid #e0e0e0;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="一群用字符画成的鸟在暮色里飞，点一下天空它们会惊飞"></canvas>
+<div class="cap"><h1>鸟群</h1><p>点一下天空，鸟会惊飞</p></div>
+<button id="sw" aria-label="切换字符风格">字符：羽片</button>
+<script>
+{
+const STYLES = [
+  {id: 'feather', name: '羽片', k: 1.3, n: 4},
+  {id: 'hanzi', name: '天空汉字', k: 1.6, n: 9},
+  {id: 'quad', name: '四分块', k: 1.0, n: 5},
+  {id: 'dots', name: '点数密度', k: 1.1, n: 6},
+  {id: 'dice', name: '骰子', k: 1.45, n: 7},
+  {id: 'bagua', name: '八卦', k: 1.35, n: 4},
+  {id: 'arrow', name: '箭头流向', k: 1.35, n: 4},
+];
+const HANZI = '丶一八几飞风羽翔翱';
+const CJK = '"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif';
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
+
+let styleIdx = 0;
+try { const v = +localStorage.getItem('lit-birds-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}
+
+/* low sun from the lower left: we look up at the birds, so it grazes their undersides */
+const L = (() => { const x = -0.62, y = 0.28, z = 0.72, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
+/* ---------- one bird, seen from below. Bird space: x forward (beak +), y across, unit = body length ---------- */
+let ALB = 0.5, SPEC = 0.05, SPOW = 8, FD = Math.PI;          // FD: feather direction in bird space
+function birdPart(b, x, y) {
+  const s = Math.abs(y), side = y < 0 ? -1 : 1;
+  let z = -1;
+  // head and beak
+  {
+    const d = ((x - 0.31) ** 2 + y * y) / 0.0056;
+    if (d < 1) { ALB = 0.46; SPEC = 0.08; SPOW = 10; FD = Math.PI; return 0.02 + 0.075 * Math.sqrt(1 - d); }
+    if (x > 0.36 && x < 0.47 && s < 0.026 * (0.47 - x) / 0.11) { ALB = 0.3; SPEC = 0.2; SPOW = 16; FD = Math.PI; return 0.035; }
+  }
+  // body: a pale belly, darker flanks
+  {
+    const d = ((x - 0.04) / 0.27) ** 2 + (y / 0.085) ** 2;
+    if (d < 1) { ALB = 0.5 + 0.14 * Math.exp(-((y / 0.045) ** 2)); SPEC = 0.05; SPOW = 8; FD = Math.PI; z = 0.09 * Math.sqrt(1 - d); }
+  }
+  // wings
+  if (s > 0.03) {
+    const S = b.span * (1 - 0.15 * b.turnS * side);           // the inner wing shortens in a turn
+    const u = (s - 0.06) / (S - 0.06);
+    if (u >= 0 && u <= 1) {
+      const xle = 0.17 + 0.05 * Math.sin(Math.PI * Math.min(1, u * 1.4)) - 0.3 * u * u + b.sweep * u;
+      const xte = xle - (0.2 * (1 - Math.pow(u, 1.8)) + 0.012) - 0.04 * (1 - u);
+      if (x <= xle && x >= xte) {
+        const t = (x - xte) / (xle - xte);                    // 0 trailing … 1 leading
+        const prof = Math.sqrt(1 - t) * t / 0.385;
+        const flight = t < 0.42;                              // the long flight feathers along the trailing edge
+        const sep = flight ? 0.05 * Math.sin(u * 46 + t * 3) : 0;
+        const zw = (0.026 * (1 - u) + 0.006) * prof + b.lift * Math.pow(u, 1.5) + 0.012;
+        if (zw > z) {
+          ALB = (flight ? 0.44 : 0.6) + sep; SPEC = 0.06; SPOW = 8;
+          FD = Math.PI - side * (0.25 + 0.5 * u);               // feathers lie back and out toward the tip
+          z = zw;
+        }
+        return z;
+      }
+    }
+  }
+  if (z >= 0) return z;
+  // tail: a fan with a shallow fork
+  if (x < -0.17 && x > -0.52) {
+    const u = (-0.17 - x) / 0.35, hw = 0.045 + b.tail * u;
+    if (s < hw && !(u > 0.82 && s < 0.03 * (u - 0.82) / 0.18)) {
+      ALB = 0.5 + 0.06 * Math.sin(Math.atan2(y, x + 0.17) * 28); SPEC = 0.05; SPOW = 8; FD = Math.PI;
+      return 0.02 * (1 - 0.5 * u);
+    }
+  }
+  return -9;                                                   // miss (heights themselves can dip below 0)
+}
+
+/* ---------- flock ---------- */
+let W = 0, H = 0, dpr = 1, LB = 50, birds = [];
+function makeBird(x, y, a) {
+  return {x, y, vx: Math.cos(a) * LB, vy: Math.sin(a) * LB, h: a, d: rnd(0.62, 1), ph: rnd(0, 6.28), amp: 1,
+    flap: true, timer: rnd(0.5, 2.5), panic: 0, turn: 0, turnS: 0, span: 1, lift: 0, sweep: 0, tail: 0.08, roll: 0,
+    wd: a, pace: rnd(0.85, 1.2), mood: rnd(0, 100)};
+}
+function spawn(n) {
+  birds = [];
+  for (let i = 0; i < n; i++) birds.push(makeBird(rnd(0.15, 0.85) * W, rnd(0.12, 0.75) * H, rnd(-3.14, 3.14)));
+}
+function steer(dt, T) {
+  for (const b of birds) {
+    let sx = 0, sy = 0, ax = 0, ay = 0, cx = 0, cy = 0, n = 0, pn = 0;
+    const Lb = LB * b.d;
+    for (const o of birds) {
+      if (o === b) continue;
+      const dx = o.x - b.x, dy = o.y - b.y, d = Math.hypot(dx, dy) + 1e-6;
+      const sep = LB * (Math.abs(o.d - b.d) < 0.25 ? 2.3 : 1.2);   // room between birds, less across depth layers
+      if (d < sep) { sx -= dx / d * (sep - d); sy -= dy / d * (sep - d); }
+      if (d < LB * 3) { ax += o.vx; ay += o.vy; cx += o.x; cy += o.y; n++; }   // only close neighbours, loosely
+      if (d < LB * 1.8 && o.panic > b.panic + 0.25) pn = Math.max(pn, o.panic);
+    }
+    let fx = sx * 2.2, fy = sy * 2.2;
+    const calm = 1 - b.panic;
+    // each bird wanders on its own: its wished-for heading drifts at random, with an odd sudden turn
+    b.wd += (Math.random() - 0.5) * 3 * dt + (Math.random() < dt * 0.15 ? rnd(-1.4, 1.4) : 0);
+    // near the edges the wish bends back toward open sky
+    const m = LB * 2.5;
+    const edge = Math.max(sstep(m, 0, b.x), sstep(W - m, W, b.x), sstep(m, 0, b.y), sstep(H - m * 1.4, H, b.y));
+    if (edge > 0) b.wd += wrap(Math.atan2(H * 0.45 - b.y, W / 2 - b.x) - b.wd) * Math.min(1, edge * dt * 4);
+    const spd = LB * b.d * b.pace * (1.3 + 0.25 * Math.sin(T * 0.4 + b.mood));
+    fx += (Math.cos(b.wd) * spd - b.vx) * 1.2; fy += (Math.sin(b.wd) * spd - b.vy) * 1.2;
+    // a light pull to fly alongside whoever happens to be close: pairs and trios form and drift apart
+    if (n) {
+      fx += (ax / n - b.vx) * 0.25 * calm + (cx / n - b.x) * 0.04 * calm;
+      fy += (ay / n - b.vy) * 0.25 * calm + (cy / n - b.y) * 0.04 * calm;
+    }
+    if (b.x < -LB) b.x = -LB; if (b.x > W + LB) b.x = W + LB;
+    if (b.y < -LB) b.y = -LB; if (b.y > H + LB) b.y = H + LB;
+    if (pointer.on) {
+      const dx = b.x - pointer.x, dy = b.y - pointer.y, d = Math.hypot(dx, dy) + 1e-6;
+      if (d < LB * 1.8) { fx += dx / d * (LB * 1.8 - d) * 4; fy += dy / d * (LB * 1.8 - d) * 4; }
+    }
+    if (pn) b.panic = Math.max(b.panic, pn * 0.55);           // fright passes to close neighbours, fading
+    b.panic *= Math.exp(-dt * 0.55);
+    b.vx += fx * dt; b.vy += fy * dt;
+    const sp = Math.hypot(b.vx, b.vy), vmax = LB * b.d * (1.9 + 1.8 * b.panic), vmin = LB * b.d * 0.9;
+    const k = sp > vmax ? vmax / sp : sp < vmin ? vmin / sp : 1;
+    b.vx *= k; b.vy *= k;
+    b.x += b.vx * dt; b.y += b.vy * dt;
+    const h = Math.atan2(b.vy, b.vx), dh = wrap(h - b.h);
+    b.h += dh * Math.min(1, dt * 6);
+    b.turn = lerp(b.turn, clamp(dh * 4, -1, 1), Math.min(1, dt * 4));
+    b.turnS = b.turn; b.roll = b.turn * 0.5;
+    // flapping and gliding
+    b.timer -= dt;
+    if (b.panic > 0.3 && !b.flap) { b.flap = true; b.timer = rnd(1.5, 3); }
+    if (b.timer <= 0) { b.flap = !b.flap || b.panic > 0.3; b.timer = b.flap ? rnd(1.1, 2.6) : rnd(1, 2.8); }
+    b.amp = lerp(b.amp, b.flap ? 1 : 0, Math.min(1, dt * 3));
+    const hz = 2.4 + 1.8 * b.panic;
+    if (b.amp > 0.05) b.ph += dt * hz * 6.283;
+    else b.ph = lerp(b.ph, Math.round(b.ph / 6.283) * 6.283, Math.min(1, dt * 2));
+    const sn = Math.sin(b.ph), cs = Math.cos(b.ph);
+    // seen from below the wings are shortest at the top and bottom of the stroke
+    b.span = 1.05 * (1 - 0.3 * b.amp * sn * sn);
+    b.lift = 0.3 * b.amp * sn;                                 // wing bends toward / away from us
+    b.sweep = 0.07 * b.amp * cs;                               // tips reach forward on the downstroke
+    b.tail = lerp(0.1, 0.07, b.amp);                          // tail fans out when gliding
+  }
+}
+function scare(px, py) {
+  for (const b of birds) {
+    const dx = b.x - px, dy = b.y - py, d = Math.hypot(dx, dy) + 1e-6;
+    if (d < LB * 2.2) {
+      b.panic = 1;
+      b.vx += dx / d * LB * 3; b.vy += dy / d * LB * 3;
+      b.wd = Math.atan2(dy, dx) + rnd(-0.5, 0.5);
+    }
+  }
+}
+
+/* ---------- rasterise birds into a height grid (each quarter-cell centre once) ---------- */
+let NX = 0, NY = 0, GH, GA, GS, GP, GK, GF, GD, GV, GX, GY;
+const sky = (x, y, T) => 0.5 + 0.5 * Math.sin(x * 0.006 + T * 0.03 + Math.sin(y * 0.01 + T * 0.02) * 1.5) * Math.cos(y * 0.009 - T * 0.025);
+function buildGrid(h) {
+  NX = Math.ceil(W / h); NY = Math.ceil(H / h);
+  const n = NX * NY;
+  if (!GH || GH.length < n) {
+    GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n);
+    GK = new Uint8Array(n); GF = new Float32Array(n); GD = new Float32Array(n); GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n);
+  }
+  GK.fill(0, 0, n);
+  const order = birds.slice().sort((a, b) => a.d - b.d);      // far birds first, near birds paint over them
+  for (const b of order) {
+    const Lb = LB * b.d, c = Math.cos(b.h), s = Math.sin(b.h), R = Lb * 1.2;
+    const I0 = Math.max(0, Math.floor((b.x - R) / h)), I1 = Math.min(NX - 1, Math.ceil((b.x + R) / h));
+    const J0 = Math.max(0, Math.floor((b.y - R) / h)), J1 = Math.min(NY - 1, Math.ceil((b.y + R) / h));
+    for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) {
+      const dx = I * h + h / 2 - b.x, dy = J * h + h / 2 - b.y;
+      const x = (dx * c + dy * s) / Lb, y = (-dx * s + dy * c) / Lb;
+      const z = birdPart(b, x, y);
+      if (z < -5) continue;
+      const o = J * NX + I;
+      GH[o] = (z + b.roll * y * 0.25) * Lb; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = 1;
+      GF[o] = b.h + FD; GD[o] = b.d;
+    }
+  }
+  for (let J = 0; J < NY; J++) for (let I = 0; I < NX; I++) {
+    const o = J * NX + I;
+    if (!GK[o]) continue;
+    const g = (k) => GK[k] ? GH[k] : GH[o];                 // one-sided at the silhouette
+    const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = J > 0 ? g(o - NX) : GH[o], hd = J < NY - 1 ? g(o + NX) : GH[o];
+    const gx = (hr - hl) / (2 * h) * 1.4, gy = (hd - hu) / (2 * h) * 1.4;
+    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.2) / 1.2);
+    const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
+    const rim = 0.2 * (1 - nz) * (1 - nz);
+    let v = GA[o] * (0.12 + 0.08 * nz + 0.9 * diff) + sp + rim;
+    v = lerp(0.1, v, 0.35 + 0.65 * GD[o] ** 1.5);             // far birds sink into the dusk
+    GV[o] = v; GX[o] = gx; GY[o] = gy;
+  }
+}
+
+/* ---------- glyphs, all drawn as shapes except the hanzi ---------- */
+const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
+const PIPS = [[], [[.5, .5]], [[.3, .3], [.7, .7]], [[.3, .3], [.5, .5], [.7, .7]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.3, .3], [.7, .3], [.5, .5], [.3, .7], [.7, .7]],
+  [[.3, .28], [.7, .28], [.3, .5], [.7, .5], [.3, .72], [.7, .72]]];
+function dots(ctx, x, y, s, list, r) {
+  ctx.beginPath();
+  for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+  ctx.fill();
+}
+function draw(ctx, id, x, y, s, level, c) {
+  if (id === 'feather') {                                  // · › » ⋙ : more vanes where it is brighter
+    if (c.bg || !level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.07)); return; }
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(c.fd);
+    ctx.lineWidth = Math.max(0.9, s * 0.085); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const a = s * 0.2, gap = s * 0.2;
+    ctx.beginPath();
+    for (let k = 0; k < level; k++) {
+      const ox = (k - (level - 1) / 2) * gap + a * 0.5;
+      ctx.moveTo(ox - a, -a); ctx.lineTo(ox, 0); ctx.lineTo(ox - a, a);
+    }
+    ctx.stroke(); ctx.restore();
+  } else if (id === 'quad') {
+    const h = s / 2, rank = [0, 3, 1, 2].sort((a, b) => c.sub[b] - c.sub[a]);
+    for (let k = 0; k < level; k++) { const q = rank[k]; ctx.fillRect(x + (q & 1) * h, y + (q >> 1) * h, h, h); }
+  } else if (id === 'dots') {
+    dots(ctx, x, y, s, DOTS[level], Math.max(0.9, s * 0.12));
+  } else if (id === 'dice') {
+    if (!level) return;
+    if (!c.bg) { ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.roundRect(x + 1.2, y + 1.2, s - 2.4, s - 2.4, s * 0.18); ctx.stroke(); ctx.restore(); }
+    dots(ctx, x, y, s, PIPS[level], Math.max(0.7, s * 0.075));
+  } else if (id === 'bagua') {
+    const th = Math.max(1, s * 0.12), x1 = x + s * 0.12, x2 = x + s * 0.88, g1 = x + s * 0.42, g2 = x + s * 0.58;
+    if (c.bg) { ctx.fillRect(x1, y + s * 0.5 - th / 2, g1 - x1, th); ctx.fillRect(g2, y + s * 0.5 - th / 2, x2 - g2, th); return; }
+    const order = c.ny < -0.08 ? [0, 1, 2] : c.ny > 0.08 ? [2, 1, 0] : [1, 0, 2];
+    const solid = [false, false, false];
+    for (let k = 0; k < level; k++) solid[order[k]] = true;
+    for (let k = 0; k < 3; k++) {
+      const yy = y + s * (0.24 + k * 0.26) - th / 2;
+      if (solid[k]) ctx.fillRect(x1, yy, x2 - x1, th);
+      else { ctx.fillRect(x1, yy, g1 - x1, th); ctx.fillRect(g2, yy, x2 - g2, th); }
+    }
+  } else if (id === 'arrow') {
+    const g = Math.hypot(c.gx, c.gy);
+    if (c.bg || g < 0.04 || !level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.07)); return; }
+    const a = Math.round(Math.atan2(-c.gy, -c.gx) / (Math.PI / 4)) * (Math.PI / 4);
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
+    ctx.lineWidth = 0.6 + level * 0.45; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const Ln = s * 0.36, hd = s * 0.2;
+    ctx.beginPath(); ctx.moveTo(-Ln, 0); ctx.lineTo(Ln, 0); ctx.moveTo(Ln - hd, -hd); ctx.lineTo(Ln, 0); ctx.lineTo(Ln - hd, hd); ctx.stroke(); ctx.restore();
+  } else {
+    ctx.fillText(HANZI[c.bg ? 0 : level], x + s / 2, y + s / 2 + s * 0.04);
+  }
+}
+
+/* ---------- frame ---------- */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const LO = 0.06, HI = 0.62;
+let cell = 8;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const st = STYLES[styleIdx];
+  cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * st.k);
+  const oldLB = LB;
+  LB = cell * 7;                                           // every bird spans about seven marks nose to tail
+  const n = Math.round(clamp(W * H / (LB * LB * 18), 8, 30));
+  if (n !== birds.length) { spawn(n); for (let i = 0; i < 240; i++) steer(1 / 30, i / 30); }
+  else if (oldLB !== LB) for (const b of birds) { b.vx *= LB / oldLB; b.vy *= LB / oldLB; }
+}
+
+function render(T) {
+  const st = STYLES[styleIdx], s = cell, h = s / 2;
+  buildGrid(h);
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  ctx.fillStyle = '#0e0e0e'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (st.id === 'hanzi') ctx.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
+  const sub = [0, 0, 0, 0];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s;
+    let n = 0, v = 0, gx = 0, gy = 0, fd = 0, ny = 0;
+    for (let k = 0; k < 4; k++) {
+      const I = 2 * i + (k & 1), J = 2 * j + (k >> 1);
+      if (I >= NX || J >= NY) { sub[k] = 0; continue; }
+      const o = J * NX + I;
+      if (GK[o]) { n++; v += GV[o]; gx += GX[o]; gy += GY[o]; sub[k] = GV[o]; if (n === 1) fd = GF[o]; } else sub[k] = 0;
+    }
+    let c;
+    if (n) {
+      v /= n; gx /= n; gy /= n;
+      if (n === 1) v *= 0.75;                                 // thin wingtips: one quarter-cell only
+      const l = Math.hypot(gx, gy, 1); ny = -gy / l;
+      c = {v, gx, gy, ny, fd, sub, bg: false};
+    } else {
+      // dusk sky: faint marks, a little denser where the clouds are
+      const cl = sky(x0, y0, T);
+      if (hash(i, j) > 0.02 + 0.06 * cl * cl) continue;
+      const bv = 0.08 + 0.06 * cl;
+      c = {v: bv, gx: 0, gy: 0, ny: 0, fd: 0, sub: [bv, bv, bv, bv], bg: true};
+    }
+    const t = clamp((c.v - LO) / (HI - LO));
+    let level = Math.min(st.n - 1, Math.floor(t * (st.n - 1) + BAYER[(j & 3) * 4 + (i & 3)]));
+    if (c.bg) level = st.id === 'quad' ? 1 : Math.min(level, 1);
+    else if (st.id !== 'dots' && st.id !== 'dice' && st.id !== 'quad') level = Math.max(level, 1);
+    const g = Math.round(c.bg ? 18 + 237 * c.v : 18 + 237 * Math.pow(0.24 + 0.76 * t, 0.9));
+    ctx.fillStyle = ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    draw(ctx, st.id, x0, y0, s, level, c);
+  }
+}
+
+const pointer = {x: 0, y: 0, on: false};
+let last = 0, prevT = 0;
+const t0 = performance.now();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => (performance.now() - t0) / 1000;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - last < 1000 / 30) return;
+  last = ms;
+  const T = now(), dt = Math.min(0.05, T - prevT); prevT = T;
+  if (!still) steer(dt, T);
+  render(still ? 4 : T);
+}
+
+/* ---------- interaction ---------- */
+cv.addEventListener('click', e => scare(e.clientX, e.clientY));
+cv.addEventListener('pointermove', e => { if (e.pointerType === 'mouse') { pointer.x = e.clientX; pointer.y = e.clientY; pointer.on = true; } });
+cv.addEventListener('pointerleave', () => { pointer.on = false; });
+const sw = document.getElementById('sw');
+function setStyle(i) {
+  styleIdx = i; sw.textContent = '字符：' + STYLES[i].name;
+  try { localStorage.setItem('lit-birds-style', String(i)); } catch (e) {}
+  layout();
+}
+sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
+addEventListener('keydown', e => {
+  const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
+  if (e.key === 's' || e.key === 'S') setStyle((styleIdx + 1) % STYLES.length);
+});
+addEventListener('resize', layout);
+setStyle(styleIdx);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
