@@ -6,8 +6,8 @@
 <title>座头鲸</title>
 <style>
 /* VOICE: 深、慢、安静
-   IDEA: 一头座头鲸在深海里慢慢游，阳光从水面斜照下来
-   PICTURE: 整屏字符画，灰阶光照，背上有晃动的水光
+   IDEA: 从正上方看一头座头鲸在海里慢慢游，阳光穿过水面照在它背上
+   PICTURE: 整屏字符画，灰阶光照，背上有晃动的水光，两片白色长胸鳍张开
    COLOUR and TYPE: 只有灰阶；标题用宋体
    LAYOUT: 画面铺满，标题和提示压在左下，风格切换在右下 */
 :root{color-scheme:dark}
@@ -22,8 +22,8 @@ button:focus-visible{outline:2px solid #e0e0e0;outline-offset:3px}
 </style>
 </head>
 <body>
-<canvas id="cv" aria-label="一头用字符画成的座头鲸在深海里游，点一下它会吐出一串气泡"></canvas>
-<div class="cap"><h1>座头鲸</h1><p>点一下，它会吐一串气泡</p></div>
+<canvas id="cv" aria-label="从正上方看一头用字符画成的座头鲸在海里游，点一下它会加速摆尾"></canvas>
+<div class="cap"><h1>座头鲸</h1><p>点一下，它会加速摆尾</p></div>
 <button id="sw" aria-label="切换字符风格">字符：四分块</button>
 <script>
 {
@@ -48,173 +48,125 @@ const rnd = (a, b) => a + Math.random() * (b - a);
 let styleIdx = 0;
 try { const v = +localStorage.getItem('lit-whale-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}
 
-/* sunlight from the surface, a little ahead of the whale and toward us (screen space, y down) */
-const L = (() => { const x = 0.25, y = -0.82, z = 0.52, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+/* sunlight through the surface, from above and a little to the upper left (screen space, y down) */
+const L = (() => { const x = -0.38, y = -0.46, z = 0.8, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
 const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
-const TILT = 0.38;                                   // we look slightly down on the whale, so the flukes show
 
-/* ---------- the whale, side view. Whale space: x forward (snout +), y up, unit = body length ---------- */
-const W_ = {cx: 0, cy: 0, Lw: 300, th: 0, ph: 0, amp: 0.05, fin: 0, boost: 0};
-let ALB = 0.3, SPEC = 0.2, SPOW = 20, NORM = null;   // NORM: an analytic normal for flat parts (screen space)
-/* side profile: the back line and the belly line, as smooth curves through a few knots */
-const TOPK = [[-0.475, 0.012], [-0.45, 0.02], [-0.3, 0.055], [-0.15, 0.09], [0.05, 0.104], [0.2, 0.094], [0.33, 0.064], [0.45, 0.02], [0.505, -0.012]];
-const BOTK = [[-0.475, -0.012], [-0.45, -0.02], [-0.3, -0.05], [-0.15, -0.09], [0.0, -0.118], [0.15, -0.13], [0.28, -0.116], [0.42, -0.068], [0.505, -0.026]];
+/* ---------- the whale from above. Whale space: x forward (snout +), y across, z up toward us, unit = body length ---------- */
+const W_ = {cx: 0, cy: 0, Lw: 300, th: 0, th0: 0, bend: 0, ph: 0, amp: 0.04, fin: 0, boost: 0};
+let ALB = 0.3, SPEC = 0.2, SPOW = 20;
+/* half-width of the body seen from above, through a few knots */
+const WK = [[-0.47, 0.016], [-0.42, 0.026], [-0.3, 0.05], [-0.15, 0.09], [0.0, 0.113], [0.12, 0.118], [0.24, 0.105], [0.34, 0.08], [0.43, 0.05], [0.485, 0.024], [0.505, 0.0]];
 function spline(K, x) {
   let i = 0; while (i < K.length - 2 && x > K[i + 1][0]) i++;
   const p0 = K[Math.max(0, i - 1)], p1 = K[i], p2 = K[i + 1], p3 = K[Math.min(K.length - 1, i + 2)];
   const t = clamp((x - p1[0]) / (p2[0] - p1[0])), t2 = t * t, t3 = t2 * t;
-  // Catmull-Rom on the y values (knots are roughly evenly spaced)
   return 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
 }
-const bend = x => W_.amp * Math.pow(clamp((0.12 - x) / 0.6), 2) * Math.sin(W_.ph + 3.2 * x);
-const radius = x => Math.max(0, (spline(TOPK, x) - spline(BOTK, x)) / 2);
-const midline = x => (spline(TOPK, x) + spline(BOTK, x)) / 2 + bend(x);
-function whale(x, y, T) {
-  NORM = null;
-  // pectoral fin, near side: long, pale, knobbly leading edge, rowing slowly
-  {
-    const rx = 0.2, ry = midline(0.2) - 0.06, a = -2.62 + 0.2 * Math.sin(W_.fin);
-    const ca = Math.cos(a), sa = Math.sin(a), dx = x - rx, dy = y - ry;
-    const u = (dx * ca + dy * sa) / 0.36, v = (-dx * sa + dy * ca) / 0.36;   // u along the fin, v across
-    if (u > 0 && u < 1) {
-      const w = 0.13 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.15 + 0.08)), 0.7) * (1 - 0.55 * u);
-      const knob = v < 0 ? 0.012 * Math.max(0, Math.sin(u * 46)) : 0;     // tubercles on the leading edge
-      if (v > -w * 0.5 - knob && v < w * 0.5) {
-        const tilt = 0.55 * Math.sin(W_.fin + 0.6) + 1.6 * v / Math.max(0.02, w);  // the fin's face turns as it rows; cambered across
-        const nz = Math.cos(tilt), n1 = Math.sin(tilt);
-        NORM = [-sa * n1, ca * n1, nz];                                     // across-fin direction, flipped to screen y
-        NORM[1] = -NORM[1];
-        ALB = 0.82 - 0.2 * u * u; SPEC = 0.25; SPOW = 24;
-        return 0.16;
-      }
-    }
-  }
-  // flukes: a horizontal plane at the end of the tail, pitching with the beat; seen from slightly above
-  {
-    const xt = -0.47, yt = midline(xt);
-    const slope = (midline(xt + 0.01) - midline(xt - 0.01)) / 0.02;
-    const p = Math.atan(slope) + 0.5 * W_.amp / 0.05 * 0.35 * Math.cos(W_.ph - 1.2);
-    const cp = Math.cos(p), sp = Math.sin(p);
-    const a = (xt - x) / cp;                                                 // distance back from the tail stock
-    if (a > -0.005 && a < 0.16) {
-      const b = ((yt - a * sp) * Math.cos(TILT) - y) / Math.sin(TILT);       // across the span, + toward us
-      const sb = Math.abs(b), span = 0.17;
-      if (sb < span) {
-        const ale = 0.012 + 0.05 * Math.pow(sb / span, 1.6);
-        const chord = 0.085 * Math.sqrt(1 - (sb / span) ** 2) + 0.0018 * Math.sin(b * 90) - 0.03 * Math.exp(-((b / 0.014) ** 2));
-        if (a >= ale && a <= ale + chord) {
-          // plane normal (−sin p, cos p, 0) in whale space, then tilted toward the camera and flipped to screen y
-          NORM = [-sp, -(cp * Math.cos(TILT)), cp * Math.sin(TILT) + 0.25];
-          ALB = 0.4 + 0.12 * sstep(0.012, 0.0, chord - (a - ale)); SPEC = 0.2; SPOW = 18;   // a solid blade, faintly pale at the trailing edge
-          return 0.04 - b * 0.1;
+const halfW = x => Math.max(0, spline(WK, x));
+const sway = x => W_.bend * Math.pow(clamp((0.1 - x) / 0.6), 2);                 // the body curves into a turn
+const beat = x => W_.amp * Math.pow(clamp((0.1 - x) / 0.6), 2) * Math.sin(W_.ph + 3.2 * x);   // tail rises and falls (toward / away from us)
+function whale(x, y) {
+  let z = -9;
+  const yc = y - sway(x);
+  // body: a rounded back, knobs on the head, two blowholes, a small dorsal hump
+  if (x > -0.475 && x < 0.505) {
+    const w = halfW(x), v = yc / Math.max(1e-4, w);
+    if (Math.abs(v) < 1) {
+      z = 0.9 * w * Math.sqrt(1 - v * v) + beat(x);
+      ALB = 0.36 + 0.04 * Math.sin(x * 23 + yc * 40) * Math.sin(x * 11 - yc * 17); SPEC = 0.22; SPOW = 22;
+      if (x > -0.26 && x < -0.1) z += 0.012 * Math.pow(Math.sin(Math.PI * (x + 0.26) / 0.16), 1.3) * Math.exp(-((yc / 0.026) ** 2));
+      if (x > 0.33 && x < 0.485) {                   // three loose rows of tubercles along the head
+        for (const r of [0, 0.68]) {
+          const off = r ? 0.5 : 0, dy = Math.abs(v) - r, dx = (((x - 0.33) / 0.042 + off) % 1) - 0.5;
+          const d = (dx * 0.042) ** 2 + (dy * w) ** 2;
+          if (d < 0.00008) { z += 0.007 * (1 - d / 0.00008); ALB = 0.38; }
         }
       }
+      {                                              // two blowhole slits in a shallow V
+        const bx = x - 0.28, by = Math.abs(yc) - 0.006 - 0.25 * Math.max(0, -bx);
+        if (bx > -0.016 && bx < 0.004 && Math.abs(by) < 0.0028) { ALB = 0.1; SPEC = 0.4; }
+      }
+      if (x > 0.26 && x < 0.3 && Math.abs(yc) < 0.02) z += 0.006 * Math.sin(Math.PI * (x - 0.26) / 0.04); // splash guard
     }
   }
-  if (x < -0.475 || x > 0.505) return -9;
-  const r = radius(x), m = midline(x);
-  // dorsal fin: a small hump two-thirds of the way back
-  let top = 0;
-  if (x > -0.24 && x < -0.1) top = 0.03 * Math.pow(Math.sin(Math.PI * (x + 0.24) / 0.14), 1.2) * (1 - 0.6 * sstep(-0.12, -0.2, x));
-  const v = (y - m) / r;
-  if (v > 1 + top / r || v < -1) return -9;
-  if (v > 1) { ALB = 0.26; SPEC = 0.15; SPOW = 16; return 0.012; }        // the dorsal fin itself
-  let z = r * Math.sqrt(1 - v * v);
-  ALB = 0.26; SPEC = 0.18; SPOW = 20;
-  // white throat and belly with the long ventral grooves
-  if (v < -0.1 && x > -0.12) {
-    const k = sstep(-0.1, -0.4, v) * sstep(-0.12, 0.02, x) * sstep(0.5, 0.44, x);
-    ALB = lerp(0.26, 0.66, k) - 0.06 * k * Math.max(0, Math.cos(v * 30));
-    z += 0.0035 * k * Math.cos(v * 30);
+  // long pectoral fins, swept back, rowing; flat blades tilted about their long axis
+  for (const sg of [-1, 1]) {
+    const rx = 0.19, ry = sg * 0.09 + sway(0.19), a = sg * (Math.PI / 2 + 0.62 + 0.14 * Math.sin(W_.fin));
+    const ca = Math.cos(a), sa = Math.sin(a), dx = x - rx, dy = y - ry;
+    const u = (dx * ca + dy * sa) / 0.34, q = (-dx * sa + dy * ca) / 0.34;    // u along the fin, q across (+ toward its leading edge for sg=1)
+    if (u <= 0 || u >= 1) continue;
+    const lead = -sg * q;                                                     // >0 on the leading (forward) side
+    const wf = 0.13 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.15 + 0.08)), 0.7) * (1 - 0.5 * u);
+    const knob = lead > 0 ? 0.012 * Math.max(0, Math.sin(u * 44)) : 0;       // knobbly leading edge
+    if (lead > wf * 0.5 + knob || lead < -wf * 0.5) continue;
+    const tilt = Math.tan(0.45 * Math.sin(W_.fin + 0.6));
+    const zf = 0.03 - 0.02 * u + tilt * lead * 0.34 + 0.01 * (1 - (2 * lead / wf) ** 2);
+    if (zf > z) { z = zf; ALB = lerp(0.42, 0.8, sstep(0.05, 0.35, u)); SPEC = 0.25; SPOW = 24; }
   }
-  // knobs (tubercles) along the top of the head and the jaw
-  if (x > 0.3) {
-    const kb = Math.max(0, Math.sin(x * 120)) ** 3 * (sstep(0.7, 0.95, v) + sstep(-0.3, -0.5, v) * sstep(0.62, 0.3, v * v));
-    z += 0.008 * kb;
+  // flukes: spread out flat behind the tail, pitching with the beat
+  {
+    const xt = -0.47, slope = (beat(xt + 0.01) - beat(xt - 0.01)) / 0.02;
+    const p = Math.atan(slope) + 0.35 * (W_.amp / 0.04) * 0.4 * Math.cos(W_.ph - 1.2);
+    const a = (xt - x) / Math.cos(p), b = yc - sway(xt) + sway(x), sb = Math.abs(b), span = 0.17;   // b across the span
+    if (a > -0.005 && a < 0.16 && sb < span) {
+      const ale = 0.012 + 0.05 * Math.pow(sb / span, 1.6);
+      const chord = 0.085 * Math.sqrt(1 - (sb / span) ** 2) + 0.0018 * Math.sin(b * 90) - 0.03 * Math.exp(-((b / 0.014) ** 2));
+      if (a >= ale && a <= ale + chord) {
+        const zf = beat(xt) - a * Math.tan(p) + 0.01;
+        if (zf > z) { z = zf; ALB = 0.3 + 0.18 * sstep(0.012, 0.0, chord - (a - ale)); SPEC = 0.2; SPOW = 18; }
+      }
+    }
   }
-  // mouth: follows the jaw from the snout back, turning up a little at the corner; the eye sits just above it
-  if (x > 0.29 && x < 0.5) {
-    const mv = -0.3 + 0.22 * sstep(0.35, 0.29, x);
-    if (Math.abs(v - mv) < 0.045) ALB = 0.1;
-  }
-  if (Math.hypot(x - 0.275, y - (m + 0.004)) < 0.009) { ALB = 0.06; SPEC = 0.6; SPOW = 40; }
   return z;
 }
 
-/* ---------- bubbles and marine snow ---------- */
-let bubbles = [], snow = [];
-function blow() {
-  const bx = 0.31, by = midline(0.31) + radius(0.31) * 0.92;
-  for (let i = 0; i < 26; i++) bubbles.push({wx: bx + rnd(-0.01, 0.01), wy: by, delay: i * 0.06 + rnd(0, 0.05), r: rnd(0.006, 0.02), wob: rnd(0, 6), sx: 0, sy: 0, born: false});
-  W_.boost = 1;
-}
-function toScreen(x, y) {
-  const c = Math.cos(W_.th), s = Math.sin(W_.th), X = x * W_.Lw, Y = -y * W_.Lw;
-  return [W_.cx + X * c - Y * s, W_.cy + X * s + Y * c];
-}
+/* ---------- marine snow; a tap makes the whale beat its tail harder for a few strokes ---------- */
+let snow = [];
+function swim() { W_.boost = 1; }
 
 /* ---------- grid ---------- */
-let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY, GO, GNX, GNY, GNZ;
+let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY;
 function alloc(n) {
   GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
-  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n); GO = new Uint8Array(n);
-  GNX = new Float32Array(n); GNY = new Float32Array(n); GNZ = new Float32Array(n);
-}
-function put(o, z, Lp) {
-  GH[o] = z * Lp; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = 1;
-  if (NORM) { const l = Math.hypot(NORM[0], NORM[1], NORM[2]); GO[o] = 1; GNX[o] = NORM[0] / l; GNY[o] = NORM[1] / l; GNZ[o] = NORM[2] / l; } else GO[o] = 0;
+  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n);
 }
 function buildGrid(h, T) {
   NX = Math.ceil(W / h); NY = Math.ceil(H / h);
   const n = NX * NY;
   if (!GH || GH.length < n) alloc(n);
   GK.fill(0, 0, n);
-  const Lw = W_.Lw, c = Math.cos(W_.th), s = Math.sin(W_.th);
-  const R = Lw * 0.68;
+  const Lw = W_.Lw, c = Math.cos(W_.th), s = Math.sin(W_.th), R = Lw * 0.64;
   const I0 = Math.max(0, Math.floor((W_.cx - R) / h)), I1 = Math.min(NX - 1, Math.ceil((W_.cx + R) / h));
-  const J0 = Math.max(0, Math.floor((W_.cy - R * 0.45) / h)), J1 = Math.min(NY - 1, Math.ceil((W_.cy + R * 0.5) / h));
+  const J0 = Math.max(0, Math.floor((W_.cy - R) / h)), J1 = Math.min(NY - 1, Math.ceil((W_.cy + R) / h));
   for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) {
     const dx = I * h + h / 2 - W_.cx, dy = J * h + h / 2 - W_.cy;
-    const x = (dx * c + dy * s) / Lw, y = -(-dx * s + dy * c) / Lw;
-    const z = whale(x, y, T);
-    if (z > -5) put(J * NX + I, z, Lw);
+    const z = whale((dx * c + dy * s) / Lw, (-dx * s + dy * c) / Lw);
+    if (z < -5) continue;
+    const o = J * NX + I;
+    GH[o] = z * Lw; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = 1;
   }
-  // bubbles, in front of everything
-  for (const b of bubbles) {
-    if (!b.born) continue;
-    const rp = b.r * Lw;
-    const i0 = Math.max(0, Math.floor((b.sx - rp) / h)), i1 = Math.min(NX - 1, Math.ceil((b.sx + rp) / h));
-    const j0 = Math.max(0, Math.floor((b.sy - rp) / h)), j1 = Math.min(NY - 1, Math.ceil((b.sy + rp) / h));
-    for (let J = j0; J <= j1; J++) for (let I = i0; I <= i1; I++) {
-      const d = Math.hypot(I * h + h / 2 - b.sx, J * h + h / 2 - b.sy) / rp;
-      if (d >= 1) continue;
-      ALB = 0.12; SPEC = 1.2; SPOW = 30; NORM = null;
-      put(J * NX + I, 0.3 + b.r * Math.sqrt(1 - d * d), Lw);
-    }
-  }
-  // light: normals from neighbouring heights unless the part supplied its own
   for (let J = 0; J < NY; J++) for (let I = 0; I < NX; I++) {
     const o = J * NX + I;
     if (!GK[o]) continue;
-    let nx, ny, nz, gx = 0, gy = 0;
-    if (GO[o]) { nx = GNX[o]; ny = GNY[o]; nz = GNZ[o]; gx = -nx / Math.max(0.2, nz); gy = -ny / Math.max(0.2, nz); }
-    else {
-      const g = k => GK[k] && !GO[k] ? GH[k] : GH[o];
-      const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = J > 0 ? g(o - NX) : GH[o], hd = J < NY - 1 ? g(o + NX) : GH[o];
-      gx = (hr - hl) / (2 * h) * 1.3; gy = (hd - hu) / (2 * h) * 1.3;
-      nx = -gx; ny = -gy; nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-    }
-    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.25) / 1.25);
+    const g = k => GK[k] ? GH[k] : GH[o];                     // one-sided at the silhouette
+    const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = J > 0 ? g(o - NX) : GH[o], hd = J < NY - 1 ? g(o + NX) : GH[o];
+    const gx = (hr - hl) / (2 * h) * 1.3, gy = (hd - hu) / (2 * h) * 1.3;
+    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.2) / 1.2);
     const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
-    // sunlight through moving water: caustic patches on surfaces that face up
+    // sunlight through the moving surface: a drifting net of caustics across the back
     const X = I * h, Y = J * h;
-    const ca = Math.sin(X * 0.045 + T * 0.9 + Math.sin(Y * 0.03 + T * 0.5) * 2) * Math.sin(Y * 0.05 - T * 0.7 + Math.sin(X * 0.02) * 2);
-    const caustic = 1 + 0.45 * Math.max(0, -ny) * Math.max(0, ca) ** 3;
-    const rim = 0.2 * (1 - Math.abs(nz)) ** 2;
-    // water scatters light from every side, so the shaded belly never goes fully black
-    GV[o] = GA[o] * (0.22 + 0.1 * Math.max(0, -ny) + 0.75 * diff * caustic) + sp + rim;
+    const ca = caustic(X, Y, T);
+    const rim = 0.18 * (1 - nz) ** 2;
+    GV[o] = GA[o] * (0.18 + 0.8 * diff * (0.75 + 0.6 * ca)) + sp + rim;
     GX[o] = gx; GY[o] = gy;
   }
+}
+function caustic(X, Y, T) {
+  const a = Math.sin(X * 0.035 + T * 0.8 + Math.sin(Y * 0.027 + T * 0.45) * 2.2);
+  const b = Math.sin(Y * 0.04 - T * 0.6 + Math.sin(X * 0.022 - T * 0.3) * 2.2);
+  return Math.pow(Math.max(0, 1 - Math.abs(a + b) * 0.8), 3);   // bright where the two wave sets cancel: thin bright lines
 }
 
 /* ---------- glyphs ---------- */
@@ -274,7 +226,7 @@ function draw(ctx, id, x, y, s, level, c) {
 
 /* ---------- frame ---------- */
 const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
-const LO = 0.05, HI = 0.72;
+const LO = 0.05, HI = 0.68;
 let cell = 8;
 function layout() {
   dpr = Math.min(2, devicePixelRatio || 1);
@@ -282,24 +234,28 @@ function layout() {
   cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * STYLES[styleIdx].k);
-  W_.Lw = Math.min(W * (W < H ? 0.9 : 0.84), H * 2.2);
-  snow = Array.from({length: Math.round(W * H / 18000)}, () => ({x: rnd(0, W), y: rnd(0, H), v: rnd(0.3, 1), z: rnd(0.3, 1)}));
+  const tall = H > W;
+  W_.th0 = tall ? -Math.PI / 2 : 0;                               // on a tall screen the whale swims up the screen
+  const len = tall ? H : W, wid = tall ? W : H;
+  W_.Lw = Math.min(len * 0.66, wid * 1.2);
+  snow = Array.from({length: Math.round(W * H / 16000)}, () => ({x: rnd(0, W), y: rnd(0, H), z: rnd(0.3, 1)}));
 }
 function update(T, dt) {
   W_.boost = Math.max(0, W_.boost - dt / 3.5);
   W_.ph += dt * 6.283 * (0.22 + 0.38 * W_.boost);
-  W_.amp = 0.045 + 0.03 * W_.boost;
+  W_.amp = 0.04 + 0.03 * W_.boost;
   W_.fin += dt * (0.7 + 0.6 * W_.boost);
-  W_.th = 0.05 * Math.sin(T * 0.17 + 1) - 0.02 * Math.cos(W_.ph);
-  W_.cx = W / 2 + W_.Lw * 0.05 + W * 0.03 * Math.sin(T * 0.07);
-  W_.cy = H * 0.48 + H * 0.05 * Math.sin(T * 0.19);
-  for (const b of bubbles) {
-    if (!b.born) { b.delay -= dt; if (b.delay <= 0) { b.born = true; [b.sx, b.sy] = toScreen(b.wx, b.wy); } continue; }
-    b.sy -= dt * W_.Lw * (0.08 + b.r * 3); b.sx += Math.sin(T * 3 + b.wob) * dt * W_.Lw * 0.02 - dt * W_.Lw * 0.02;
-    b.r *= 1 + dt * 0.08;
+  const th = W_.th0 + 0.2 * Math.sin(T * 0.13) + 0.06 * Math.sin(T * 0.31 + 1);
+  const dth = 0.2 * 0.13 * Math.cos(T * 0.13) + 0.06 * 0.31 * Math.cos(T * 0.31 + 1);
+  W_.th = th; W_.bend = -dth * 1.4;
+  const f = [Math.cos(th), Math.sin(th)];
+  W_.cx = W / 2 - f[0] * W_.Lw * 0.05 + W * 0.02 * Math.sin(T * 0.09);
+  W_.cy = H / 2 - f[1] * W_.Lw * 0.05 + H * 0.02 * Math.sin(T * 0.11);
+  // marine snow drifts past opposite to the swimming direction
+  for (const p of snow) {
+    p.x -= f[0] * dt * W_.Lw * 0.03 * p.z; p.y -= f[1] * dt * W_.Lw * 0.03 * p.z;
+    if (p.x < -5) p.x = W + 5; if (p.x > W + 5) p.x = -5; if (p.y < -5) p.y = H + 5; if (p.y > H + 5) p.y = -5;
   }
-  bubbles = bubbles.filter(b => !b.born || b.sy > -40);
-  for (const p of snow) { p.x -= dt * p.v * W_.Lw * 0.035 * p.z; p.y += dt * 4 * p.z; if (p.x < -5) { p.x = W + 5; p.y = rnd(0, H); } if (p.y > H) p.y = 0; }
 }
 
 function render(T) {
@@ -309,7 +265,6 @@ function render(T) {
   ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   if (st.id === 'hanzi') ctx.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
-  // marine snow, mapped to cells
   const flecks = new Set();
   for (const p of snow) flecks.add(Math.floor(p.y / s) * cols + Math.floor(p.x / s));
   const sub = [0, 0, 0, 0];
@@ -328,13 +283,12 @@ function render(T) {
       const l = Math.hypot(gx, gy, 1); ny = -gy / l;
       c = {v, gx, gy, ny, sub, bg: false};
     } else {
-      // deep water: brighter toward the surface, with slanting shafts of light and drifting snow
-      const depth = y0 / H;
-      const ray = Math.max(0, Math.sin(x0 * 0.012 + y0 * 0.006 + T * 0.15) * Math.sin(x0 * 0.005 - T * 0.05 + 1)) ** 6;
-      const bv = 0.05 + 0.1 * (1 - depth) ** 2 + 0.08 * ray * (1 - depth);
+      // open water below: faint caustic light and drifting snow
+      const ca = caustic(x0, y0, T);
+      const bv = 0.05 + 0.1 * ca;
       const fleck = flecks.has(j * cols + i);
-      if (!fleck && hash(i, j) > 0.006 + bv * 0.22) continue;
-      const vv = fleck ? 0.2 : bv;
+      if (!fleck && hash(i, j) > 0.005 + 0.25 * ca) continue;
+      const vv = fleck ? 0.18 : bv;
       c = {v: vv, gx: 0, gy: 0, ny: 0, sub: [vv, vv, vv, vv], bg: true};
     }
     const t = clamp((c.v - LO) / (HI - LO));
@@ -355,12 +309,12 @@ function frame(ms) {
   if (ms - last < 1000 / 30) return;
   last = ms;
   const T = now(), dt = Math.min(0.05, T - prevT); prevT = T;
-  update(still ? 3 : T, still && !bubbles.length ? 0 : dt);
+  update(still ? 3 : T, still && W_.boost <= 0 ? 0 : dt);
   render(still ? 3 : T);
 }
 
 /* ---------- interaction ---------- */
-cv.addEventListener('click', blow);
+cv.addEventListener('click', swim);
 const sw = document.getElementById('sw');
 function setStyle(i) {
   styleIdx = i; sw.textContent = '字符：' + STYLES[i].name;
@@ -370,7 +324,7 @@ function setStyle(i) {
 sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
 addEventListener('keydown', e => {
   const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
-  if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement !== sw) { e.preventDefault(); blow(); } }
+  if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement !== sw) { e.preventDefault(); swim(); } }
 });
 addEventListener('resize', layout);
 setStyle(styleIdx);
