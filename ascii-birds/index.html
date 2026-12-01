@@ -23,28 +23,31 @@
 /* VOICE  quiet, a sky with nothing in it but birds
    IDEA   the ascii-sharks paper stage, with the sea swapped for sky
    PICTURE one flock of glyph birds, flapping and gliding, full bleed
-   COLOUR/TYPE graphite #232323 on paper #f7f6f3; night: bone on black; Geist Mono 600
-   LAYOUT the canvas is the page; one faint hint at the bottom, a style pill bottom-right */
-:root{color-scheme:light dark;--bg:#f7f6f3;--ink:#232323}
+   COLOUR/TYPE soft graphite on graph paper #f8f8f6; night: bone on black; Geist Mono 600
+   LAYOUT the canvas is the page: graph paper, a far flock of tiny marks, the near flock on top;
+          one faint hint at the bottom, two pills bottom-right */
+:root{color-scheme:light dark;--bg:#f8f8f6;--ink:#2a2a2a}
 @media (prefers-color-scheme:dark){:root{--bg:#0a0a0b;--ink:#ebe8e1}}
-:root[data-theme=light]{color-scheme:light;--bg:#f7f6f3;--ink:#232323}
+:root[data-theme=light]{color-scheme:light;--bg:#f8f8f6;--ink:#2a2a2a}
 :root[data-theme=dark]{color-scheme:dark;--bg:#0a0a0b;--ink:#ebe8e1}
 *{box-sizing:border-box;min-width:0}
 html,body{margin:0;height:100%;background:var(--bg);overflow:hidden}
 canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:crosshair}
 .hint{position:fixed;left:50%;bottom:max(22px,env(safe-area-inset-bottom));transform:translateX(-50%);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;color:var(--ink);opacity:.42;transition:opacity 1.4s;pointer-events:none;white-space:nowrap}
 .hint.gone{opacity:0}
-.pill{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));height:44px;padding:0 16px;border-radius:22px;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--ink);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;cursor:pointer;opacity:.8;transition:opacity .3s}
+.pills{position:fixed;right:max(14px,env(safe-area-inset-right));bottom:max(12px,env(safe-area-inset-bottom));display:flex;gap:8px}
+.pill{height:44px;padding:0 16px;border-radius:22px;border:1px solid color-mix(in srgb,var(--ink) 16%,transparent);background:color-mix(in srgb,var(--bg) 72%,transparent);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);color:var(--ink);font:500 13px/1 "Geist Mono",ui-monospace,Menlo,monospace;cursor:pointer;opacity:.8;transition:opacity .3s}
 .pill:hover,.pill:focus-visible{opacity:1}
 .pill:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .pill b{font-weight:600}
+.pill[aria-pressed=false]{opacity:.5}
 @media (max-width:520px){.hint{left:16px;transform:none}}
 </style>
 </head>
 <body>
 <canvas id="sky" aria-label="由字符组成、会扇动翅膀的鸟群"></canvas>
 <div class="hint" id="hint">轻点天空，惊起鸟群</div>
-<button class="pill" id="pill" type="button" aria-label="切换字符风格">字符 · <b id="pillName">ASCII</b></button>
+<div class="pills"><button class="pill" id="paperBtn" type="button" aria-pressed="true" aria-label="方格纸与远处鸟群">方格</button><button class="pill" id="pill" type="button" aria-label="切换字符风格">字符 · <b id="pillName">ASCII</b></button></div>
 <script>
 {
 const cv = document.getElementById('sky');
@@ -53,6 +56,9 @@ const oc = document.createElement('canvas');
 const ox = oc.getContext('2d', { willReadFrequently: true });
 const hint = document.getElementById('hint');
 const pill = document.getElementById('pill');
+const paperBtn = document.getElementById('paperBtn');
+const bgc = document.createElement('canvas');
+const bx = bgc.getContext('2d');
 const pillName = document.getElementById('pillName');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const darkQ = matchMedia('(prefers-color-scheme: dark)');
@@ -95,6 +101,9 @@ const PRESETS = {
   large: { cell: 150, cmin: 6, cmax: 11, gcell: 150, gcmin: 7, gcmax: 11, u: 0.1, us: 0.085, umin: 40, umax: 84, area: 52000, nmin: 8, nmax: 22, sep: 2.9, R: 5, coh: 0.22 },
 };
 let P = PRESETS.dense;
+// The scene: graph paper and a far flock drawn as single marks that step from square to square.
+let paperOn = true, gridCol = '', farCols = [], G = 19, far = [], leads = [];
+try { paperOn = localStorage.getItem('ascii-birds-paper') !== '0'; } catch {}
 const pickPreset = () => { P = location.hash === '#large' ? PRESETS.large : PRESETS.dense; };
 const ptr = { x: 0, y: 0, active: false };
 
@@ -113,13 +122,16 @@ function isDark() {
 }
 function palette() {
   const dark = isDark();
-  bg = dark ? '#0a0a0b' : '#f7f6f3';
+  bg = dark ? '#0a0a0b' : '#f8f8f6';
   const ink = dark ? [235, 232, 225] : [35, 35, 35];
-  const paper = dark ? [10, 10, 11] : [247, 246, 243];
+  const paper = dark ? [10, 10, 11] : [248, 248, 246];
+  const ic = ink.join(',');
+  gridCol = `rgba(${ic},${dark ? 0.06 : 0.055})`;
+  farCols = [`rgba(${ic},0.5)`, `rgba(${ic},0.32)`];
   styles = [];
   // 4 depth bands × 5 coverage bands. Far birds fade toward the paper.
   for (let d = 0; d < 4; d++) for (let c = 0; c < 5; c++) {
-    const k = (d / 3) * 0.5;
+    const k = 0.1 + (d / 3) * 0.5;
     const col = ink.map((v, i) => Math.round(v + (paper[i] - v) * k)).join(',');
     styles.push(`rgba(${col},${(0.5 + 0.5 * (c / 4)).toFixed(2)})`);
   }
@@ -171,6 +183,69 @@ function refit() {
   birds.sort((a, b) => b.d - a.d);
 }
 
+function spawnFar() {
+  G = W < 600 ? 16 : 19;
+  const groups = W < 600 ? 3 : 4;
+  leads = [];
+  for (let g = 0; g < groups; g++) leads.push({ p1: rnd(0, TAU), p2: rnd(0, TAU), w1: rnd(0.025, 0.05), w2: rnd(0.03, 0.06) });
+  const n = Math.round(clamp((W * H) / 8000, 30, 120));
+  far = [];
+  for (let i = 0; i < n; i++) {
+    const g = i % groups, a = Math.random() * TAU, r = Math.sqrt(Math.random());
+    far.push({
+      g, ox: Math.cos(a) * r * G * 7, oy: Math.sin(a) * r * G * 3.2,
+      x: rnd(0, W), y: rnd(0, H), vx: 0, vy: 0,
+      ph: Math.random() * TAU, freq: rnd(1.6, 2.6), amp: Math.random() < 0.5 ? 1 : 0, next: rnd(0.5, 4),
+      tone: Math.random() < 0.6 ? 0 : 1, seed: Math.random() * 100,
+    });
+  }
+}
+
+function paintPaper() {
+  bgc.width = cv.width; bgc.height = cv.height;
+  bx.setTransform(1, 0, 0, 1, 0, 0);
+  bx.fillStyle = bg;
+  bx.fillRect(0, 0, bgc.width, bgc.height);
+  if (!paperOn) return;
+  const step = G * dpr;
+  bx.fillStyle = gridCol;
+  for (let x = Math.round(step); x < bgc.width; x = Math.round(x + step)) bx.fillRect(x, 0, 1, bgc.height);
+  for (let y = 0, k = 1; (y = Math.round(k * step)) < bgc.height; k++) bx.fillRect(0, y, bgc.width, 1);
+}
+
+function stepFar(dt, t) {
+  for (let i = 0; i < far.length; i++) {
+    const f = far[i], L = leads[f.g];
+    const lx = W * (0.5 + 0.4 * Math.sin(t * L.w1 + L.p1)), ly = H * (0.5 + 0.38 * Math.sin(t * L.w2 + L.p2));
+    const n = t * 0.4 + f.seed;
+    const tx = lx + f.ox + Math.sin(n) * G * 1.5, ty = ly + f.oy + Math.cos(n * 1.3) * G;
+    f.vx += ((tx - f.x) * 0.35 - f.vx * 0.9) * dt;
+    f.vy += ((ty - f.y) * 0.35 - f.vy * 0.9) * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt;
+    f.next -= dt;
+    if (f.next <= 0) { f.amp = f.amp ? 0 : 1; f.next = f.amp ? rnd(1, 3) : rnd(1.5, 5); }
+    f.ph += dt * f.freq * TAU * (0.2 + 0.8 * f.amp);
+  }
+}
+
+function drawFar() {
+  ctx.lineWidth = 1.2;
+  ctx.lineCap = 'butt';
+  for (let k = 0; k < 2; k++) {
+    ctx.strokeStyle = farCols[k];
+    ctx.beginPath();
+    for (const f of far) {
+      if (f.tone !== k) continue;
+      // Snap to the square, like a mark made on graph paper.
+      const cx = (Math.floor(f.x / G) + 0.5) * G, cy = (Math.floor(f.y / G) + 0.5) * G;
+      const e = Math.sin(f.ph) * f.amp, hw = G * 0.3, wy = cy - e * G * 0.17, my = cy + Math.abs(e) * G * 0.05;
+      ctx.moveTo(cx - hw, wy); ctx.lineTo(cx, my); ctx.lineTo(cx + hw, wy);
+    }
+    ctx.stroke();
+  }
+  ctx.lineCap = 'round';
+}
+
 function resize() {
   const nw = cv.clientWidth, nh = cv.clientHeight;
   if (!nw || !nh) return;
@@ -192,16 +267,20 @@ function resize() {
   const k = GRID[style][1];
   const pu = U;
   U = Math.max(U0, Math.min(cw * k, P.umax * 1.8));
-  if (!birds.length || !ow) spawn();
+  if (!birds.length || !ow) { spawn(); spawnFar(); }
   else {
     for (const b of birds) { b.x *= W / ow; b.y *= H / oh; b.vx *= U / pu; b.vy *= U / pu; }
     refit();
+    for (const f of far) { f.x *= W / ow; f.y *= H / oh; }
+    if ((W < 600 ? 16 : 19) !== G) spawnFar();
   }
+  paintPaper();
   if (reduce.matches) settle();
 }
 
 // ── flight: Reynolds boids + a slowly wandering lead point ────────────
 function step(dt, t) {
+  if (paperOn) stepFar(dt, t);
   const R = U * P.R, R2 = R * R, SEP = U * P.sep;
   const tx = W * (0.5 + 0.16 * Math.sin(t * 0.09) + 0.05 * Math.sin(t * 0.23));
   const ty = H * (0.46 + 0.12 * Math.sin(t * 0.13 + 1));
@@ -277,6 +356,13 @@ function step(dt, t) {
 }
 
 function startle(x, y) {
+  for (const f of far) {
+    const dx = f.x - x, dy = f.y - y, d = Math.hypot(dx, dy) || 1;
+    if (d > U * 7) continue;
+    const w = 1 - d / (U * 7);
+    f.vx += (dx / d) * G * 9 * w; f.vy += (dy / d) * G * 9 * w;
+    f.amp = 1; f.next = rnd(1.5, 3);
+  }
   const r = U * 5;
   for (const b of birds) {
     const dx = b.x - x, dy = b.y - y, d = Math.hypot(dx, dy) || 1;
@@ -412,8 +498,10 @@ function render() {
   }
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, W, H);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(bgc, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (paperOn) drawFar();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineCap = 'round';
@@ -501,18 +589,27 @@ cv.addEventListener('pointerdown', e => {
 });
 setTimeout(() => hint.classList.add('gone'), 7000);
 pill.addEventListener('click', () => setStyle(style + 1));
+function setPaper(on) {
+  paperOn = on;
+  paperBtn.setAttribute('aria-pressed', String(on));
+  try { localStorage.setItem('ascii-birds-paper', on ? '1' : '0'); } catch {}
+  paintPaper();
+  render();
+}
+paperBtn.addEventListener('click', () => setPaper(!paperOn));
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   const n = parseInt(e.key, 10);
   if (n >= 1 && n <= STYLES.length) setStyle(n - 1);
   else if (e.key === 's' || e.key === 'S') setStyle(style + 1);
+  else if (e.key === 'g' || e.key === 'G') setPaper(!paperOn);
 });
 
 document.addEventListener('visibilitychange', start);
 addEventListener('hashchange', () => { pickPreset(); W = 0; birds = []; resize(); render(); });
 reduce.addEventListener?.('change', start);
-darkQ.addEventListener?.('change', () => { palette(); render(); });
-const themeObs = new MutationObserver(() => { palette(); render(); });
+darkQ.addEventListener?.('change', () => { palette(); paintPaper(); render(); });
+const themeObs = new MutationObserver(() => { palette(); paintPaper(); render(); });
 themeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 const sizeObs = new ResizeObserver(() => { resize(); render(); });
 sizeObs.observe(cv);
@@ -521,6 +618,7 @@ document.fonts?.load(`500 12px "Noto Sans SC"`, '鸟羽').then(() => render()).c
 
 pickPreset();
 pillName.textContent = STYLES[style];
+paperBtn.setAttribute('aria-pressed', String(paperOn));
 palette();
 resize();
 for (let i = 0; i < 90; i++) { step(STEP, simT); simT += STEP; }
