@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>倒挂的蝙蝠</title>
+<style>
+/* VOICE: 夜里、安静，有点可爱
+   IDEA: 一根树枝、一轮月亮，两只倒挂的蝙蝠，用四分块字符画
+   PICTURE: 整屏字符画，灰阶光照，只有眼睛是红的
+   COLOUR and TYPE: 灰阶 + 一种红；标题用宋体
+   LAYOUT: 画面铺满，标题和提示压在左下 */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0a0a0a;color:#d8d8d8;overflow:hidden;font:15px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+.cap{position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));pointer-events:none}
+.cap h1{margin:0;font:600 clamp(24px,5vw,34px)/1.1 "Songti SC","Noto Serif SC","Noto Serif CJK SC",serif;color:#e6e6e6}
+.cap p{margin:6px 0 0;color:#7c7c7c;font-size:14px}
+</style>
+</head>
+<body>
+<canvas id="cv" tabindex="0" aria-label="两只倒挂在树枝上的蝙蝠，点大的那只它会收起翅膀"></canvas>
+<div class="cap"><h1>倒挂的蝙蝠</h1><p>点一下大的那只</p></div>
+<script>
+{
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const easeOut = t => 1 - (1 - t) ** 3;
+const easeIO = t => t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+
+/* moonlight from the upper left, a little in front */
+const L = (() => { const x = -0.42, y = -0.6, z = 0.68, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
+/* ---------- the bat, in bat space: origin under the branch, y down, unit = U ----------
+   A long furry body, a round head below it (hanging, so the face is upside down),
+   ears pointing down, two thin legs hooked over the branch. */
+const EYES = [[-0.074, 1.0], [0.074, 1.0]], EYE_R = 0.036;
+
+/* Cartoon wing, flipped: a full arc sweeping out to a sharp tip, then three deep scallops
+   back to the body with sharp points between them. Folded, it becomes a scalloped cape
+   over the body, leaving the head out. */
+const SPREAD = {rt: [0.1, 0.3], rb: [0.12, 0.66], c1: [0.38, 1.1], c2: [1.2, 1.28], tip: [1.45, 0.98], p1: [0.95, 0.5], p2: [0.47, 0.35], sag: 0.27};
+const FOLD   = {rt: [0.0, 0.05], rb: [0.0, 0.86], c1: [0.17, 0.92], c2: [0.3, 0.88], tip: [0.31, 0.76], p1: [0.33, 0.48], p2: [0.26, 0.2], sag: 0.07};
+const SHOULDER = [0.13, 0.6];
+function wingPose(f, flex) {
+  const K = {};
+  for (const k in SPREAD) {
+    const a = SPREAD[k], b = FOLD[k];
+    K[k] = k === 'sag' ? lerp(a, b, f) : [lerp(a[0] * flex, b[0], f), lerp(a[1], b[1], f)];
+  }
+  const V = [];
+  const [x0, y0] = K.rb, [x1, y1] = K.c1, [x2, y2] = K.c2, [x3, y3] = K.tip;
+  for (let i = 0; i < 18; i++) {
+    const t = i / 18, u = 1 - t;
+    V.push([u * u * u * x0 + 3 * u * u * t * x1 + 3 * u * t * t * x2 + t * t * t * x3, u * u * u * y0 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y3]);
+  }
+  const cx = (K.rb[0] + K.tip[0] + K.p1[0] + K.p2[0] + K.c2[0]) / 5, cy = (K.rb[1] + K.tip[1] + K.p1[1] + K.p2[1] + K.c2[1]) / 5;
+  for (const [A, B] of [[K.tip, K.p1], [K.p1, K.p2], [K.p2, K.rt]]) {
+    const vx = B[0] - A[0], vy = B[1] - A[1], len = Math.hypot(vx, vy);
+    let nx = -vy / len, ny = vx / len;
+    if (nx * (cx - (A[0] + B[0]) / 2) + ny * (cy - (A[1] + B[1]) / 2) < 0) { nx = -nx; ny = -ny; }
+    for (let i = 0; i < 12; i++) {
+      const t = i / 12, d = K.sag * len * 4 * t * (1 - t) * (1 - 0.25 * t);
+      V.push([A[0] + vx * t + nx * d, A[1] + vy * t + ny * d]);
+    }
+  }
+  V.push(K.rt);
+  return {V, K};
+}
+
+const bats = [
+  {big: true, f: 0, th: 0, U: 1, ax: 0, ay: 0, click: -99, blink: -99, breath: 0},
+  {big: false, f: 1, th: 0, U: 1, ax: 0, ay: 0, click: -99, blink: -99, breath: 0},
+];
+
+function segD(px, py, ax, ay, bx, by) {
+  const vx = bx - ax, vy = by - ay, t = clamp(((px - ax) * vx + (py - ay) * vy) / (vx * vx + vy * vy));
+  return Math.hypot(px - ax - vx * t, py - ay - vy * t);
+}
+function inPoly(x, y, V) {
+  let c = false;
+  for (let i = 0, j = V.length - 1; i < V.length; j = i++) {
+    const [xi, yi] = V[i], [xj, yj] = V[j];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+/* parts; each returns height (bat units) or -1 and sets ALB / SPEC / SPOW */
+let ALB = 0.4, SPEC = 0.08, SPOW = 8;
+const P_EYE = 1, P_SNOUT = 2, P_HEAD = 3, P_EAR = 4, P_WING = 5, P_BODY = 6, P_RUFF = 7, P_LEG = 8;
+const ell = (x, y, cx, cy, rx, ry) => { const dx = (x - cx) / rx, dy = (y - cy) / ry; return dx * dx + dy * dy; };
+const bump = (x, y, cx, cy, r) => { const d = ((x - cx) ** 2 + (y - cy) ** 2) / (r * r); return d < 1 ? (1 - d) * (1 - d) : 0; };
+function part(b, id, x, y) {
+  const s = Math.abs(x);
+  switch (id) {
+    case P_EYE: {
+      if (Math.hypot(s - 0.074, y - 1.0) > EYE_R) return -1;
+      ALB = 0.1; SPEC = 0.6; SPOW = 40;
+      return 0.29;
+    }
+    case P_SNOUT: {
+      const d = ell(x, y, 0, 0.885, 0.07, 0.055);
+      if (d >= 1) return -1;
+      ALB = Math.hypot(s - 0.022, y - 0.868) < 0.013 ? 0.08 : 0.36; SPEC = 0.15; SPOW = 14;
+      return 0.26 + 0.05 * Math.sqrt(1 - d);
+    }
+    case P_HEAD: {
+      const d = ell(x, y, 0, 0.95, 0.19, 0.17);
+      if (d >= 1) return -1;
+      ALB = 0.42; SPEC = 0.06; SPOW = 8;
+      return 0.08 + 0.18 * Math.sqrt(1 - d);
+    }
+    case P_EAR: {                                    // upside down: ears point down and out
+      const ax = 0.04, ay = 1.06, bx = 0.18, by = 0.95, tx = 0.21, ty = 1.25;
+      const w1 = (bx - s) * (ty - y) - (tx - s) * (by - y), w2 = (tx - s) * (ay - y) - (ax - s) * (ty - y), w3 = (ax - s) * (by - y) - (bx - s) * (ay - y);
+      if (!((w1 >= 0 && w2 >= 0 && w3 >= 0) || (w1 <= 0 && w2 <= 0 && w3 <= 0))) return -1;
+      const m = Math.min(Math.abs(w1), Math.abs(w2), Math.abs(w3)) / Math.abs(w1 + w2 + w3);
+      // ridges across the inner ear, like a real bat's
+      const rib = m > 0.12 ? 0.008 * Math.sin((y - 0.95) * 120) : 0;
+      ALB = m > 0.12 ? 0.22 : 0.38; SPEC = 0.12; SPOW = 12;
+      return 0.06 + 0.04 * Math.min(1, m * 6) - (m > 0.12 ? 0.03 : 0) + rib;
+    }
+    case P_WING: {
+      const sg = x < 0 ? -1 : 1, wx = x * sg, V = b.V, K = b.K;
+      if (wx < -0.01 || wx > b.wx1 || y < b.wy0 || y > b.wy1 || !inPoly(wx, y, V)) return -1;
+      let bone = 9;
+      for (const q of [K.tip, K.p1, K.p2]) bone = Math.min(bone, segD(wx, y, SHOULDER[0], SHOULDER[1], q[0], q[1]));
+      const ridge = 0.022 * Math.exp(-((bone / 0.025) ** 2));
+      const sag = -0.035 * (1 - b.f) * sstep(0, 0.18, bone);
+      const cloak = b.f * 0.24 * Math.sqrt(Math.max(0, 1 - (wx / 0.36) ** 2)) * sstep(0.02, 0.2, y) * (1 - 0.5 * sstep(0.6, 0.86, y));
+      ALB = bone < 0.02 ? 0.42 : 0.36; SPEC = 0.28; SPOW = 22;
+      return 0.04 + ridge + sag + cloak;
+    }
+    case P_RUFF: {                                   // a fluffy collar where the body meets the head
+      const a = Math.atan2(y - 0.79, x), r = Math.hypot(x / 0.2, (y - 0.79) / 0.075);
+      const edge = 1 + 0.13 * Math.sin(a * 11) + 0.05 * Math.sin(a * 23);
+      if (r >= edge) return -1;
+      const tuft = 0.012 * Math.max(0, Math.sin(a * 11));
+      ALB = 0.56; SPEC = 0.05; SPOW = 6;
+      return 0.16 + 0.07 * Math.sqrt(1 - (r / edge) ** 2) + tuft;
+    }
+    case P_BODY: {
+      const k = 1 + b.breath;
+      const rx = 0.2 * k * (0.9 + 0.14 * sstep(0.08, 0.62, y));       // slightly broader at the shoulders
+      const d = ell(x, y, 0, 0.42, rx, 0.37);
+      if (d >= 1) return -1;
+      // long fur in wavy strands running from the feet down to the head
+      const strand = Math.sin(x * 70 + 2.2 * Math.sin(y * 15 + x * 25)) * (0.6 + 0.4 * Math.sin(y * 37 + x * 11));
+      const chest = 0.045 * (bump(x, y, -0.085, 0.6, 0.1) + bump(x, y, 0.085, 0.6, 0.1));   // two pectoral bulges
+      const thigh = 0.03 * (bump(x, y, -0.075, 0.14, 0.06) + bump(x, y, 0.075, 0.14, 0.06));
+      const groove = -0.018 * Math.exp(-((x / 0.022) ** 2)) * sstep(0.15, 0.3, y) * (1 - sstep(0.55, 0.68, y));
+      ALB = 0.4 + 0.1 * Math.exp(-((x / 0.09) ** 2)) + 0.07 * strand; SPEC = 0.05; SPOW = 6;
+      return 0.22 * Math.sqrt(1 - d) + 0.02 * strand * Math.sqrt(1 - d) + chest + thigh + groove;
+    }
+    case P_LEG: {                                    // thin leg up to the branch, a hook over the top
+      const lx = 0.06, top = b.bc - b.br;
+      const leg = segD(s, y, 0.075, 0.13, lx, top);
+      const hook = Math.abs(Math.hypot(s - (lx + 0.028), y - top) - 0.028) + (y > top + 0.004 ? 1 : 0);
+      const d = Math.min(leg, hook);
+      if (d > 0.016) return -1;
+      ALB = 0.4; SPEC = 0.12; SPOW = 12;
+      return 0.06 + 0.03 * Math.sqrt(1 - (d / 0.016) ** 2);
+    }
+  }
+  return -1;
+}
+const ORDER_FRONT = [P_EYE, P_SNOUT, P_HEAD, P_EAR, P_WING, P_RUFF, P_BODY, P_LEG];
+const ORDER_BACK = [P_EYE, P_SNOUT, P_HEAD, P_EAR, P_RUFF, P_BODY, P_LEG, P_WING];
+let HZ = 0;
+function batHit(b, x, y) {
+  for (const id of b.f > 0.4 ? ORDER_FRONT : ORDER_BACK) { const z = part(b, id, x, y); if (z >= 0) { HZ = z; return id; } }
+  return 0;
+}
+function toBat(b, X, Y) {
+  const dx = X - b.ax, dy = Y - b.ay, c = Math.cos(b.th), s = Math.sin(b.th);
+  return [(dx * c + dy * s) / b.U, (-dx * s + dy * c) / b.U];
+}
+
+/* ---------- branch, moon ---------- */
+let W = 0, H = 0, dpr = 1, branch = {y0: 0, a: 0, r: 8}, moon = {x: 0, y: 0, r: 0}, twig = null;
+const branchY = x => branch.y0 + branch.a * Math.sin(x / W * 3.6 + 0.5) + (x / W - 0.5) * branch.a * 0.8;
+
+/* ---------- one height grid per frame: every point is evaluated once ----------
+   The grid points are exactly the four quarter-cells of every character cell. */
+let NX = 0, NY = 0, GH = null, GA, GS, GP, GK, GV;
+const K_SKY = 0, K_SCENE = 1, K_BAT = 2, K_WING = 3, K_MOON = 4;
+function point(X, Y, o) {
+  for (const b of bats) {
+    if (X < b.ax - b.U * 1.5 || X > b.ax + b.U * 1.5 || Y < b.ay - 0.3 * b.U || Y > b.ay + 1.4 * b.U) continue;
+    const [x, y] = toBat(b, X, Y);
+    const id = batHit(b, x, y);
+    if (!id) continue;
+    GH[o] = HZ * b.U; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = id === P_WING ? K_WING : K_BAT;
+    return;
+  }
+  if (twig) {
+    const d = segD(X, Y, twig.x1, twig.y1, twig.x2, twig.y2);
+    if (d < twig.r) { GH[o] = Math.sqrt(1 - (d / twig.r) ** 2) * twig.r; GA[o] = 0.38; GS[o] = 0.05; GP[o] = 6; GK[o] = K_SCENE; return; }
+  }
+  const v = (Y - branchY(X)) / branch.r;
+  if (Math.abs(v) < 1) {
+    const g = Math.sin(X * 0.09 + v * 2.2 + Math.sin(X * 0.013) * 3);
+    GH[o] = Math.sqrt(1 - v * v) * branch.r; GA[o] = g > 0.75 ? 0.22 : 0.4 + 0.08 * Math.sin(X * 0.031); GS[o] = 0.05; GP[o] = 6; GK[o] = K_SCENE;
+    return;
+  }
+  const md = Math.hypot(X - moon.x, Y - moon.y) / moon.r;
+  if (md < 1) {
+    const cr = Math.sin(X * 0.11) * Math.sin(Y * 0.13) > 0.55 ? 0.08 : 0;
+    GV[o] = (0.62 - cr) * (1 - 0.25 * md * md); GH[o] = 0; GK[o] = K_MOON; return;
+  }
+  GH[o] = 0; GK[o] = K_SKY;
+}
+function buildGrid(h) {
+  NX = Math.ceil(W / h); NY = Math.ceil(H / h);
+  const n = NX * NY;
+  if (!GH || GH.length < n) { GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n); GV = new Float32Array(n); }
+  const yMax = Math.max(...bats.map(b => b.ay + 1.4 * b.U));       // below the bats there is only sky
+  for (let J = 0; J < NY; J++) {
+    const Y = J * h + h / 2;
+    if (Y > yMax) { GK.fill(K_SKY, J * NX, n); break; }
+    for (let I = 0; I < NX; I++) point(I * h + h / 2, Y, J * NX + I);
+  }
+  // hem: wing points within two steps of open sky get a thickened, brighter edge
+  const JM = Math.min(NY, Math.ceil(yMax / h) + 1);
+  for (let J = 0; J < JM; J++) for (let I = 0; I < NX; I++) {
+    const o = J * NX + I;
+    if (GK[o] !== K_WING) continue;
+    let edge = false;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [-2, 0], [0, 2], [0, -2]]) {
+      const I2 = I + dx, J2 = J + dy;
+      if (I2 < 0 || J2 < 0 || I2 >= NX || J2 >= NY) continue;
+      const k = GK[J2 * NX + I2];
+      if (k === K_SKY || k === K_SCENE || k === K_MOON) { edge = true; break; }
+    }
+    if (edge) { GA[o] = 0.5; GH[o] += h * 0.6; }
+  }
+  // light every point: normal from neighbouring heights
+  for (let J = 0; J < JM; J++) for (let I = 0; I < NX; I++) {
+    const o = J * NX + I, k = GK[o];
+    if (k === K_SKY || k === K_MOON) continue;
+    const hl = I > 0 ? GH[o - 1] : GH[o], hr = I < NX - 1 ? GH[o + 1] : GH[o];
+    const hu = J > 0 ? GH[o - NX] : GH[o], hd = J < NY - 1 ? GH[o + NX] : GH[o];
+    const gx = (hr - hl) / (2 * h) * 1.3, gy = (hd - hu) / (2 * h) * 1.3;
+    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.2) / 1.2);
+    const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
+    const rim = 0.22 * (1 - nz) * (1 - nz);               // moonlight catching the silhouette
+    GV[o] = GA[o] * (0.1 + 0.08 * nz + 0.95 * diff) + sp + rim;
+  }
+}
+
+/* ---------- frame ---------- */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const LO = 0.04, HI = 0.6;
+let dirty = true;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const tall = H > W * 1.2;
+  const Ub = tall ? Math.min(W * 0.29, H * 0.24) : Math.min(W * 0.2, H * 0.3), Us = Ub * 0.6;
+  branch = {y0: H * (tall ? 0.26 : 0.2), a: H * 0.014, r: Math.max(6, Math.min(W, H) * 0.018)};
+  const big = bats[0], small = bats[1];
+  big.U = Ub; small.U = Us;
+  big.ax = tall ? Ub * 1.46 + W * 0.03 : Math.max(Ub * 1.46, W * 0.4);
+  small.ax = Math.min(W - Us * 0.5, big.ax + Ub * 1.46 + Us * 0.45 + Math.min(W, H) * 0.03);
+  for (const b of bats) {
+    b.ay = branchY(b.ax) + branch.r * 0.9;
+    b.bc = (branchY(b.ax) - b.ay) / b.U; b.br = branch.r / b.U;   // branch centre and radius in bat units
+  }
+  const tx = small.ax + Us * 0.9;
+  twig = {x1: tx, y1: branchY(tx), x2: tx + Math.min(W, H) * 0.12, y2: branchY(tx) - H * 0.09, r: branch.r * 0.45};
+  moon = {x: Math.max(W * 0.12, 50), y: H * 0.11, r: Math.min(W, H) * 0.055};
+  dirty = true;
+}
+
+function update(T) {
+  for (const b of bats) {
+    b.breath = 0.02 * Math.sin(T * (b.big ? 1.3 : 1.7) + (b.big ? 0 : 1));
+    let th = (b.big ? 0.03 : 0.024) * Math.sin(T * (b.big ? 0.8 : 0.7) + (b.big ? 0 : 1.7));
+    if (b.big) {
+      const tau = T - b.click;
+      let f = 0;
+      if (tau >= 0 && tau < 3.4) f = tau < 0.45 ? easeOut(tau / 0.45) : tau < 2.3 ? 1 : 1 - easeIO(clamp((tau - 2.3) / 1.0));
+      b.f = f;
+      if (tau >= 0 && tau < 2) th += 0.05 * Math.exp(-3 * tau) * Math.sin(10 * tau);
+    }
+    b.th = th;
+    const wp = wingPose(b.f, b.big ? 1 + 0.015 * Math.sin(T * 1.3) * (1 - b.f) : 1);
+    b.V = wp.V; b.K = wp.K;
+    b.wx1 = Math.max(...wp.V.map(p => p[0])); b.wy0 = Math.min(...wp.V.map(p => p[1])); b.wy1 = Math.max(...wp.V.map(p => p[1]));
+    b.eyeOpen = !(T - b.blink >= 0 && T - b.blink < 0.2);
+    const c = Math.cos(b.th), s = Math.sin(b.th);
+    b.eyes = EYES.map(([ex, ey]) => { const x = ex * b.U, y = ey * b.U; return [b.ax + x * c - y * s, b.ay + x * s + y * c]; });
+  }
+}
+
+function render(T) {
+  const s = Math.round(clamp(Math.min(W, H) / 84, 5, 9));
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s), h = s / 2;
+  buildGrid(h);
+  ctx.fillStyle = '#0a0a0a'; ctx.fillRect(0, 0, W, H);
+  const sub = [0, 0, 0, 0];
+  const buckets = [];                              // quarter-cells grouped by grey, one fill per grey
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s, cx = x0 + s / 2, cy = y0 + s / 2;
+    // eyes are tiny, so they are tested per cell: open = a solid red cell, blinking = a dark lid
+    let n = 0, v = 0;
+    for (let k = 0; k < 4; k++) {
+      const o = (2 * j + (k >> 1)) * NX + 2 * i + (k & 1);
+      if (GK[o]) { n++; v += GV[o]; sub[k] = GV[o]; } else sub[k] = 0;
+    }
+    let bg = false;
+    if (n >= 2) v /= n;
+    else {                                          // night sky: a few faint specks
+      if (hash(i, j) > 0.06) continue;
+      v = 0.06 + 0.05 * Math.sin(T * 0.8 + hash(j, i) * 40); bg = true;
+      sub[0] = sub[1] = sub[2] = sub[3] = v;
+    }
+    const t = clamp((v - LO) / (HI - LO));
+    const level = bg ? 1 : Math.min(4, Math.floor(t * 4 + BAYER[(j & 3) * 4 + (i & 3)]));
+    const g = Math.round((bg ? 18 + 237 * v : 18 + 237 * Math.pow(0.24 + 0.76 * t, 0.9)) / 4);
+    const list = buckets[g] || (buckets[g] = []);
+    // ▘ ▚ ▙ █ : fill the brightest quarter-cells first
+    const rank = [0, 3, 1, 2].sort((a, b) => sub[b] - sub[a]);
+    for (let k = 0; k < level; k++) { const q = rank[k]; list.push(x0 + (q & 1) * h, y0 + (q >> 1) * h); }
+  }
+  for (let g = 0; g < buckets.length; g++) {
+    const list = buckets[g]; if (!list) continue;
+    const c = Math.min(255, g * 4 + 2); ctx.fillStyle = `rgb(${c},${c},${c})`;
+    ctx.beginPath(); for (let k = 0; k < list.length; k += 2) ctx.rect(list[k], list[k + 1], h, h); ctx.fill();
+  }
+  // eyes on top, snapped to the quarter-cell grid; both eyes of a bat get the same m×m block
+  for (const b of bats) {
+    const m = Math.max(1, 2 * Math.max(1, Math.round(2 * EYE_R * b.U / s)) - 1);
+    ctx.fillStyle = b.eyeOpen ? '#ff2b26' : '#262626';    // closed: a dark lid
+    for (const [ex, ey] of b.eyes) ctx.fillRect(Math.round(ex / h - m / 2) * h, Math.round(ey / h - m / 2) * h, m * h, m * h);
+  }
+}
+
+let last = 0;
+const t0 = performance.now();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => (performance.now() - t0) / 1000;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - last < 1000 / 30) return;
+  last = ms;
+  const T = now();
+  const busy = T - bats[0].click < 3.6 || T - bats[0].blink < 0.4;
+  if (still && !busy && !dirty) return;
+  update(still && !busy ? 0 : T);
+  render(T);
+  dirty = false;
+}
+
+/* ---------- interaction ---------- */
+function poke() { const b = bats[0], T = now(), tau = T - b.click; b.click = tau >= 0 && tau < 2.3 ? T - 0.45 : T; b.blink = T; }
+cv.addEventListener('click', e => {
+  const b = bats[0], [x, y] = toBat(b, e.clientX, e.clientY);
+  if (x > -1.5 && x < 1.5 && y > -0.2 && y < 1.3 && (batHit(b, x, y) || Math.hypot(x, y - 0.7) < 0.75)) poke();
+});
+addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); poke(); } });
+addEventListener('resize', layout);
+layout(); update(0);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
