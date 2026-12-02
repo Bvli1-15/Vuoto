@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>魔鬼鱼 · 七种字符</title>
+<title>魔鬼鱼 · 六种字符</title>
 <style>
 /* VOICE: 安静、克制，像一本灰度印刷的标本图册
-   IDEA: 同一只魔鬼鱼，同一盏灯，七种字符各画一遍
-   PICTURE: 七幅实时渲染的字符画，法线 + 漫反射 + 高光 + 投影
+   IDEA: 同一只魔鬼鱼，同一盏灯，六种字符各画一遍
+   PICTURE: 六幅实时渲染的字符画，法线 + 漫反射 + 高光 + 投影；它拍翅、滑翔、转弯时侧身
    COLOUR and TYPE: 只有灰阶；标题用宋体，正文用无衬线
    LAYOUT: 单列图版，宽屏两列；底部固定一个光源盘 */
 :root{color-scheme:light dark;--bg:light-dark(#e9e9e7,#111);--ink:light-dark(#1a1a1a,#e6e6e6);--mute:light-dark(#6b6b6b,#8d8d8d);--line:light-dark(#cfcfcc,#262626);--plate:#0c0c0c}
@@ -33,24 +33,21 @@ figcaption span{grid-column:1/-1;color:var(--mute);font-size:14px}
 </head>
 <body>
 <header>
-<h1>魔鬼鱼 · 七种字符</h1>
-<p>同一只魔鬼鱼、同一盏灯。每一格的明暗都由表面法线和光源方向算出来，再换成对应的字符。点一下画面，或者拖动右下角的光源盘，可以移动灯的位置。</p>
+<h1>魔鬼鱼 · 六种字符</h1>
+<p>同一只魔鬼鱼、同一盏灯。每一格的明暗都由表面法线和光源方向算出来，再换成对应的字符。它拍几下翅膀就张开翅膀滑一段，转弯时整个身子侧过去，尾巴被动地拖在后面。点一下画面，或者拖动右下角的光源盘，可以移动灯的位置。</p>
 </header>
 <main id="grid"></main>
 <div class="pad" id="pad" tabindex="0" role="slider" aria-label="光源方向，方向键可调"><em>光源</em><i id="sun"></i></div>
 <script>
 {
 const STYLES = [
-  {id:'quad', name:'四分块', cell:8, n:5, desc:'每格拆成 2×2 小块，亮处填满，暗处稀疏。'},
+  {id:'block', name:'方块阴影', cell:8, n:5, desc:'终端明暗方块 ░ ▒ ▓ █，竖长条排成一列列；轮廓用最淡的 ░。'},
+  {id:'halftone', name:'半色调网点', cell:8, n:5, desc:'每格一个圆点，越亮越大，像丝网印刷。'},
+  {id:'contour', name:'等高线', cell:8, n:5, desc:'沿背上的高低画等高线，最外一圈就是轮廓；拍翅、侧身时线会流动。'},
+  {id:'mosaic', name:'马赛克瓷砖', cell:9, n:5, desc:'带缝的圆角方砖，六个平色调。'},
+  {id:'braille', name:'盲文点阵', cell:9, n:9, desc:'2×4 盲文格，越亮点亮得越多。'},
   {id:'dots', name:'点数密度', cell:9, n:6, desc:'一格放 1 到 5 个点，越亮点越多。'},
-  {id:'dice', name:'骰子', cell:12, n:7, desc:'一点到六点，越亮点数越多。'},
-  {id:'bagua', name:'八卦', cell:11, n:4, desc:'实线越多越亮；实线放在朝向光源的那一侧。'},
-  {id:'water', name:'水纹', cell:10, n:4, desc:'波纹条数代表亮度，走向顺着身体的等高线。'},
-  {id:'arrow', name:'箭头流向', cell:11, n:4, desc:'箭头指向表面下坡方向，粗细和灰度代表亮度。'},
-  {id:'hanzi', name:'汉字', cell:13, n:9, desc:'笔画越多越亮：丶 冫 氵 汐 沙 波 浪 潮 濤。'},
 ];
-const HANZI = '丶冫氵汐沙波浪潮濤';
-const CJK = '"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif';
 const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
 const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
@@ -72,7 +69,7 @@ function setLight(px, py) {
 
 /* ---------- the manta, in body space: x forward (nose +), y across, half-span = 1 ---------- */
 let ALB = 0.5, TAILMIN = 0.02;
-function thick(x, y) {            // thickness of the animal at (x,y); -1 outside
+function thick(x, y, yt) {        // thickness at (x, y), y signed span; yt: where the whip lies across; −1 outside
   const s = Math.abs(y);
   let z = -1; ALB = 0.5;
   if (s <= 1) {
@@ -101,30 +98,68 @@ function thick(x, y) {            // thickness of the animal at (x,y); -1 outsid
     const d = dx * dx + dy * dy;
     if (d < 1) { z = Math.max(z, 0.026 * Math.sqrt(1 - d) + 0.008); ALB = 0.42; }
   }
-  if (x < -0.34 && x > -0.98) {                              // whip tail
+  if (x < -0.34 && x > -1.0) {                               // whip tail
     const u = (-0.34 - x) / 0.64;
-    const w = Math.max(TAILMIN, 0.016 * (1 - 0.75 * u));
-    if (s < w) { z = Math.max(z, 0.02 * (1 - 0.6 * u) * Math.sqrt(1 - (s / w) ** 2)); ALB = 0.45; }
+    const w = Math.max(TAILMIN, 0.016 * (1 - 0.75 * u)), st = Math.abs(yt);
+    if (st < w && z < 0.012) { z = Math.max(z, 0.02 * (1 - 0.6 * u) * Math.sqrt(1 - (st / w) ** 2)); ALB = 0.62; }
   }
   return z;
 }
 
-/* ---------- motion ---------- */
-const M = {T: 0, th: 0, fx: 0, fy: 0, rx: 0, ry: 0, roll: 0, span: 1, A: 0.15, w: 1.7};
+/* ---------- motion ----------
+   The manta holds its place in the middle of the plate while the water goes by. Its heading weaves; a
+   turn rolls the whole disc toward the inside. It beats its wings for a while, then glides with them
+   held out. The whip tail is passive: it lies along the path the disc has come (worked out from the
+   recent headings) and each wing beat sends one small ripple down it. */
+const M = {T: -1, th: 0, fx: 0, fy: 0, rx: 0, ry: 0, cr: 1, sr: 0, A: 0.64, ph: 0, flap: 1};
+const thAt = T => -Math.PI / 2 + 0.42 * Math.sin(0.23 * T) + 0.1 * Math.sin(0.57 * T + 1);
+const dthAt = T => 0.42 * 0.23 * Math.cos(0.23 * T) + 0.1 * 0.57 * Math.cos(0.57 * T + 1);
+// beat for ~6.5 s, ease out, glide ~2 s, ease back in (a 10 s cycle)
+const flapAt = T => { const u = ((T % 10) + 10) % 10; return u < 6.5 ? 1 : u < 7.2 ? 1 - sstep(6.5, 7.2, u) : u < 9.3 ? 0 : sstep(9.3, 10, u); };
+const OFF = new Float32Array(25), SWIM = 0.56;                // whip offsets for a = 0, 1/24 … 1 half-spans back; pace in half-spans/s
 function pose(T) {
+  const dt = M.T < 0 ? 0 : clamp(T - M.T, 0, 0.1);
   M.T = T;
-  M.th = -Math.PI / 2 + 0.2 * Math.sin(0.21 * T) + 0.06 * Math.sin(0.53 * T + 1);
-  const dth = 0.2 * 0.21 * Math.cos(0.21 * T) + 0.06 * 0.53 * Math.cos(0.53 * T + 1);
-  M.roll = -dth * 1.6;
+  M.flap = flapAt(T);
+  M.ph += dt * 2.5 * (0.4 + 0.6 * M.flap);
+  M.A = 0.05 + 0.59 * M.flap;
+  M.th = thAt(T);
+  const roll = clamp(dthAt(T) * 3.2, -0.5, 0.5);                // up to ~30°, inside wing down
+  M.cr = Math.cos(roll); M.sr = Math.sin(roll);
   M.fx = Math.cos(M.th); M.fy = Math.sin(M.th);
   M.rx = -M.fy; M.ry = M.fx;
-  const sn = Math.sin(M.w * T);
-  M.span = 1 / Math.sqrt(1 + (1.6 * M.A * sn) ** 2);
+  // the path behind: step back in time along the headings, at the swimming pace
+  let px = 0, py = 0;
+  OFF[0] = 0;
+  for (let k = 1; k <= 24; k++) {
+    const tau = (k - 0.5) / 24 / SWIM, th = thAt(T - tau);
+    px -= Math.cos(th) / 24; py -= Math.sin(th) / 24;
+    OFF[k] = px * M.rx + py * M.ry;
+  }
+  // the disc is rigid and the whip leaves it straight back: take away offset and slope at the root
+  const kr = 0.34 * 24, k0 = Math.floor(kr), root = OFF[k0] + (OFF[k0 + 1] - OFF[k0]) * (kr - k0), slope = (OFF[k0 + 4] - OFF[k0]) / 4;
+  for (let k = 0; k <= 24; k++) OFF[k] = k < kr ? 0 : clamp(OFF[k] - root - slope * (k - kr), -0.25, 0.25);
 }
+const tailOff = x => { const f = clamp(-x * 24, 0, 24), k = Math.min(23, Math.floor(f)); return OFF[k] + (OFF[k + 1] - OFF[k]) * (f - k); };
+// lopsided, mostly up: raised high the span pulls in by about a third, at the bottom the wings are flat
+const lift = (x, sp) => M.A * (0.55 + Math.sin(M.ph + 2.4 * x - 1.1 * sp));
 const EX = 1.7;                                              // height exaggeration
-function height(bx, by, tk) {
-  const s = Math.abs(by);
-  return Math.max(tk, 0) * EX + M.A * s * s * Math.sin(M.w * M.T + 2.4 * bx) + M.roll * by * 0.3;
+/* the body under a plate point: x forward, yp across (half-spans, measured on the plate). Each wing
+   bends up along its span (height lift·s²); seen from above a raised wing is foreshortened, the part at
+   span s showing at asinh(2·lift·s)/(2·lift). The roll φ turns a point at side Y and height z to
+   y = Y·cosφ + z·sinφ. Both are inverted here; returns the thickness (−1 outside) and sets B.h. */
+const B = {h: 0};
+function body(x, yp) {
+  let Y = yp / M.cr;
+  if (M.sr) for (let k = 0; k < 5; k++) { const a = lift(x, Math.abs(Y)); Y += ((yp - a * Y * Y * M.sr) / M.cr - Y) * 0.7; }
+  const ya = Math.abs(Y);
+  let sp = ya;
+  for (let k = 0; k < 3; k++) { const a = Math.abs(lift(x, sp)) + 1e-4; sp = Math.sinh(2 * a * ya) / (2 * a); }
+  const u = clamp((-0.34 - x) / 0.66);
+  const ripple = 0.03 * (M.A / 0.64) * Math.pow(u, 1.6) * Math.sin(M.ph - 1.2 - 2.6 * u);
+  const tk = thick(x, Y < 0 ? -sp : sp, Y - tailOff(x) - ripple);
+  if (tk >= 0) B.h = (Math.max(tk, 0) * EX + 0.4 * lift(x, sp) * sp * sp) * M.cr - Y * M.sr * 0.75;
+  return tk;
 }
 
 /* ---------- one panel ---------- */
@@ -160,18 +195,18 @@ const LO = 0.05, HI = 0.8;                                  // exposure window
 const gray = v => { const g = Math.round(18 + 237 * Math.pow(clamp(v), 0.9)); return `rgb(${g},${g},${g})`; };
 
 /* shade one screen point; returns value, plus gradient into C */
-const C = {v: 0, gx: 0, gy: 0, nx: 0, ny: 0, nz: 1, inside: false};
+const C = {v: 0, h: 0, gx: 0, gy: 0, nx: 0, ny: 0, nz: 1, inside: false};
 function shadePoint(sx, sy, cx, cy, R, e) {
-  const toB = (X, Y) => { const dx = X - cx, dy = Y - cy; return [(dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / (R * M.span)]; };
+  const toB = (X, Y) => { const dx = X - cx, dy = Y - cy; return [(dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / R]; };
   const [bx, by] = toB(sx, sy);
-  const tk = thick(bx, by);
+  const tk = body(bx, by);
   C.inside = tk >= 0;
   if (!C.inside) return;
-  const alb = ALB;
-  const h0 = height(bx, by, tk);
+  const alb = ALB, h0 = B.h;
+  C.h = h0 * R;
   const [ax, ay] = toB(sx + e, sy), [cx2, cy2] = toB(sx, sy + e);
-  const gx = (height(ax, ay, thick(ax, ay)) - h0) * R / e;
-  const gy = (height(cx2, cy2, thick(cx2, cy2)) - h0) * R / e;
+  const ha = body(ax, ay) >= 0 ? B.h : h0, hb = body(cx2, cy2) >= 0 ? B.h : h0;   // one-sided at the outline
+  const gx = (ha - h0) * R / e, gy = (hb - h0) * R / e;
   let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
   const ndl = nx * light.x + ny * light.y + nz * light.z;
   const diff = Math.max(0, (ndl + 0.25) / 1.25);             // slight wrap: light scattered in water
@@ -193,14 +228,16 @@ function render(p) {
   const D = 0.4 * R, shx = light.x / light.z * D, shy = light.y / light.z * D;
   ctx.fillStyle = '#0c0c0c'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  if (st.id === 'hanzi') ctx.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
   const sub = [0, 0, 0, 0], O = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+  const LX = cols * 2, LY = rows * 2, lat = st.id === 'contour';      // the sample lattice, for contours
+  const hgt = lat ? new Float32Array(LX * LY) : null, ins = lat ? new Uint8Array(LX * LY) : null, val = lat ? new Float32Array(LX * LY) : null;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const x0 = i * s, y0 = j * s;
     let n = 0, v = 0, gx = 0, gy = 0, ny = 0;
     for (let k = 0; k < 4; k++) {
       shadePoint(x0 + O[k][0] * s, y0 + O[k][1] * s, cx, cy, R, s * 0.5);
       if (C.inside) { n++; v += C.v; gx += C.gx; gy += C.gy; ny += C.ny; sub[k] = C.v; } else sub[k] = -1;
+      if (lat && C.inside) { const o = (2 * j + (k >> 1)) * LX + 2 * i + (k & 1); hgt[o] = C.h; ins[o] = 1; val[o] = clamp((C.v - LO) / (HI - LO)); }
     }
     const bay = BAYER[(j & 3) * 4 + (i & 3)];
     let c;
@@ -214,99 +251,135 @@ function render(p) {
       for (const [ox, oy] of [[0.3, 0.3], [0.7, 0.7]]) {
         const X = x0 + ox * s + shx, Y = y0 + oy * s + shy;
         const dx = X - cx, dy = Y - cy;
-        if (thick((dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / (R * M.span)) >= 0) sh += 0.5;
+        if (body((dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / R) >= 0) sh += 0.5;
       }
       bv *= 1 - 0.85 * sh;
       if (hash(i, j) > 0.3 || bv < 0.05) continue;            // sparse sea floor
       c = {v: bv, gx: 0, gy: 0, ny: 0, sub: [bv, bv, bv, bv], bg: true};
     }
     const t = clamp((c.v - LO) / (HI - LO));
-    const level = Math.min(st.n - 1, Math.floor(t * (st.n - 1) + bay));
-    ctx.fillStyle = ctx.strokeStyle = gray(c.bg ? c.v : 0.26 + 0.74 * t);
-    draw(ctx, st.id, x0, y0, s, level, c, bay);
+    const level = c.bg ? 1 : Math.max(1, Math.min(st.n - 1, Math.floor(t * (st.n - 1) + bay)));
+    c.edge = !c.bg && n < 4; c.ci = c.v > 0.74 ? -1 : Math.round(t * NS);
+    ctx.fillStyle = ctx.strokeStyle = c.bg ? gray(c.v) : c.ci < 0 ? SLATE_HI : SLATE[c.ci];
+    draw(ctx, st.id, x0, y0, s, level, c);
   }
+  if (lat) contourLines(ctx, LX, LY, s / 2, s / 4, s / 4, hgt, ins, val, Math.max(1.4, R * 0.012), Math.max(0.8, s * 0.12));
 }
 
-/* ---------- the seven glyph families, drawn as shapes so no font can turn them into tofu ---------- */
+/* ---------- glyphs: six families with a real range of light and dark, drawn as shapes ----------
+   Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
+   so form and lighting read. (The old flat families, which could only switch a stroke or two on and
+   off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
+const NS = 32;
+const SLATE = Array.from({length: NS + 1}, (_, k) => `hsl(0,0%,${(27 + 73 * k / NS).toFixed(1)}%)`);
+const SLATE_HI = '#ffffff';
 const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
   [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
-const PIPS = [[], [[.5, .5]], [[.3, .3], [.7, .7]], [[.3, .3], [.5, .5], [.7, .7]],
-  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.3, .3], [.7, .3], [.5, .5], [.3, .7], [.7, .7]],
-  [[.3, .28], [.7, .28], [.3, .5], [.7, .5], [.3, .72], [.7, .72]]];
+const BRAILLE = [0, 5, 2, 7, 1, 4, 3, 6].map(i => [(i & 1) ? 0.68 : 0.32, 0.14 + 0.24 * (i >> 1)]);   // a spread-out fill order
 function dots(ctx, x, y, s, list, r) {
   ctx.beginPath();
   for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
   ctx.fill();
 }
-function draw(ctx, id, x, y, s, level, c, bay) {
-  if (id === 'quad') {                                     // ▘ ▚ ▙ █ : fill the brightest sub-cells first
-    const h = s / 2, rank = [0, 3, 1, 2].sort((a, b) => c.sub[b] - c.sub[a]);
-    for (let k = 0; k < level; k++) { const q = rank[k]; ctx.fillRect(x + (q & 1) * h, y + (q >> 1) * h, h, h); }
-  } else if (id === 'dots') {                              // · : ∴ ∷ ⁙
-    dots(ctx, x, y, s, DOTS[level], Math.max(0.9, s * 0.12));
-  } else if (id === 'dice') {                              // ⚀ … ⚅
-    if (!level) return;
-    if (!c.bg) {
-      ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8;
-      ctx.beginPath(); ctx.roundRect(x + 1.2, y + 1.2, s - 2.4, s - 2.4, s * 0.18); ctx.stroke(); ctx.restore();
-    }
-    dots(ctx, x, y, s, PIPS[level], Math.max(0.7, s * 0.075));
-  } else if (id === 'bagua') {                             // ☷ ☶ ☵ ☴ ☳ ☲ ☱ ☰
-    if (c.bg) { const th = Math.max(1, s * 0.1); ctx.fillRect(x + s * 0.3, y + s * 0.5 - th / 2, s * 0.15, th); ctx.fillRect(x + s * 0.55, y + s * 0.5 - th / 2, s * 0.15, th); return; }
-    const order = c.ny < -0.08 ? [0, 1, 2] : c.ny > 0.08 ? [2, 1, 0] : [1, 0, 2];
-    const solid = [false, false, false];
-    for (let k = 0; k < level; k++) solid[order[k]] = true;
-    const th = Math.max(1, s * 0.12), x1 = x + s * 0.12, x2 = x + s * 0.88, g1 = x + s * 0.42, g2 = x + s * 0.58;
-    for (let k = 0; k < 3; k++) {
-      const yy = y + s * (0.24 + k * 0.26) - th / 2;
-      if (solid[k]) ctx.fillRect(x1, yy, x2 - x1, th);
-      else { ctx.fillRect(x1, yy, g1 - x1, th); ctx.fillRect(g2, yy, x2 - g2, th); }
-    }
-  } else if (id === 'water') {                             // · ~ ≈ ≋
-    if (!level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.08)); return; }
-    const g = Math.hypot(c.gx, c.gy);
-    const a = g > 0.02 ? Math.atan2(c.gy, c.gx) + Math.PI / 2 : 0.15;
-    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
-    ctx.lineWidth = Math.max(0.8, s * 0.09); ctx.lineCap = 'round';
-    ctx.beginPath();
-    for (let k = 0; k < level; k++) {
-      const oy = (k - (level - 1) / 2) * s * 0.24;
-      for (let q = 0; q <= 8; q++) {
-        const u = -0.42 + q * 0.105;
-        const px = u * s, py = oy + Math.sin(u * 7.5) * s * 0.1;
-        q ? ctx.lineTo(px, py) : ctx.moveTo(px, py);
-      }
-    }
-    ctx.stroke(); ctx.restore();
-  } else if (id === 'arrow') {                             // ← ↖ ↑ ↗ → ↘ ↓ ↙
-    const g = Math.hypot(c.gx, c.gy);
-    if (c.bg || g < 0.04 || !level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.07)); return; }
-    const a = Math.round(Math.atan2(-c.gy, -c.gx) / (Math.PI / 4)) * (Math.PI / 4);
-    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
-    ctx.lineWidth = 0.6 + level * 0.45; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    const L = s * 0.36, hd = s * 0.2;
-    ctx.beginPath(); ctx.moveTo(-L, 0); ctx.lineTo(L, 0);
-    ctx.moveTo(L - hd, -hd); ctx.lineTo(L, 0); ctx.lineTo(L - hd, hd); ctx.stroke(); ctx.restore();
-  } else {                                                 // 丶 冫 氵 汐 沙 波 浪 潮 濤
-    ctx.fillText(HANZI[c.bg ? 0 : level], x + s / 2, y + s / 2 + s * 0.04);
+// ░ ▒ ▓ as 2×2-pixel tiles, one per shade and colour, made on first use (per canvas)
+const PATS = new WeakMap();
+function blockPattern(ctx, lv, ci) {
+  let m = PATS.get(ctx); if (!m) PATS.set(ctx, m = new Map());
+  const key = lv * 100 + ci;
+  let p = m.get(key);
+  if (!p) {
+    const t = document.createElement('canvas'); t.width = t.height = 2;
+    const g = t.getContext('2d'); g.fillStyle = ci < 0 ? SLATE_HI : SLATE[ci];
+    for (const [u, v] of lv === 1 ? [[0, 0]] : lv === 2 ? [[0, 0], [1, 1]] : [[0, 0], [1, 0], [0, 1]]) g.fillRect(u, v, 1, 1);
+    m.set(key, p = ctx.createPattern(t, 'repeat'));
   }
+  return p;
+}
+// c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
+function draw(ctx, id, x, y, s, level, c) {
+  const t = c.ci < 0 ? 1 : (c.ci || 0) / NS;
+  if (id === 'block') {
+    // a tall bar, like a block glyph in a terminal cell: ░ ▒ ▓ fine dither, █ solid; outline cells ░
+    if (c.bg) { ctx.fillRect(x + s * 0.28, y + s * 0.5, s * 0.44, Math.max(0.8, s * 0.1)); return; }
+    const lv = c.edge ? 1 : level, bx = x + s * 0.14, by = y + s * 0.04, bw = s * 0.72, bh = s * 0.92;
+    if (lv >= 4) { ctx.fillRect(bx, by, bw, bh); return; }
+    const prev = ctx.fillStyle;
+    ctx.fillStyle = blockPattern(ctx, lv, c.ci);
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = prev;
+  } else if (id === 'halftone') {
+    // one round dot per cell, the brighter the bigger, like a screen print
+    const r = c.bg ? s * 0.07 : s * 0.5 * Math.sqrt(0.05 + 0.95 * (c.edge ? t * 0.5 : t));
+    ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, r, 0, 6.2832); ctx.fill();
+  } else if (id === 'contour') {
+    // the body is drawn afterwards as lines of equal height; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
+  } else if (id === 'mosaic') {
+    // glazed tiles with a grout line, six flat tones
+    if (c.bg) return;
+    const g = s * (c.edge ? 0.22 : 0.08);
+    if (!c.edge && c.ci >= 0) ctx.fillStyle = SLATE[Math.round(Math.round(t * 5) / 5 * NS)];
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x + g, y + g, s - 2 * g, s - 2 * g, s * 0.2); else ctx.rect(x + g, y + g, s - 2 * g, s - 2 * g);
+    ctx.fill();
+  } else if (id === 'braille') {
+    // a 2×4 braille cell, more of its eight dots where brighter
+    const n = c.bg ? 1 : c.edge ? 2 : Math.max(2, level), r = s * (c.bg ? 0.07 : 0.105);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+    ctx.fill();
+  } else {
+    dots(ctx, x, y, s, DOTS[Math.min(5, level)], Math.max(0.9, s * 0.12));    // 点数密度 · : ∴ ∷ ⁙
+  }
+}
+// 等高线: lines of equal height by marching squares over a lattice of samples (nx × ny, spacing d,
+// first sample at ox, oy). hgt: heights in px; ins: 1 inside the body; val: shade 0..1. Outside
+// corners sit just below the lowest inside one, so the outermost line traces the outline.
+function contourLines(ctx, nx, ny, d, ox, oy, hgt, ins, val, D, lw) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), hv = [0, 0, 0, 0], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    let lo = Infinity, v = 0, m = 0;
+    for (const k of q) if (ins[k]) { lo = Math.min(lo, hgt[k]); v += val[k]; m++; }
+    if (!m) continue;
+    for (let k = 0; k < 4; k++) hv[k] = ins[q[k]] ? hgt[q[k]] : lo - D * 0.6;
+    const seg = buckets[Math.round(clamp(v / m) * NB)], x0 = ox + I * d, y0 = oy + J * d;
+    const mn = Math.min(...hv), mx = Math.max(...hv);
+    for (let k = Math.ceil(mn / D - 0.2); k * D + 0.2 * D <= mx; k++) {
+      const iso = k * D + 0.2 * D, pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = hv[e], b = hv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < iso) !== (b < iso)) { const f = (iso - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineWidth = lw; ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    ctx.strokeStyle = SLATE[Math.round(Math.max(0.3, b / NB) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
 }
 
 function drawLegend(p, lc, W, H) {
-  const st = p.st, n = st.n, s = Math.min(H, W / n);
+  const st = p.st, n = st.n, s = Math.min(H, W / (st.id === 'contour' ? 4 : n - 1));
   lc.clearRect(0, 0, W, H);
-  lc.textAlign = 'center'; lc.textBaseline = 'middle';
-  lc.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
-  const ink = getComputedStyle(document.body).color || '#888';
-  for (let k = 0; k < n; k++) {
-    const t = n > 1 ? k / (n - 1) : 1;
-    const v = LO + (HI - LO) * t;
-    lc.fillStyle = lc.strokeStyle = ink;
-    lc.globalAlpha = 0.35 + 0.65 * t;
-    const c = {v, gx: 0.5, gy: -0.4, ny: -0.5, sub: [v, v, v, v], bg: false};
-    draw(lc, st.id, W - (n - k) * s, (H - s) / 2, s, k, c, 0.5);
+  const steps = st.id === 'contour' ? 4 : n - 1;                       // one sample per level, faint to bright
+  for (let k = 1; k <= steps; k++) {
+    const t = k / steps, x = W - (steps - k + 1) * s, y = (H - s) / 2;
+    lc.fillStyle = '#0c0c0c'; lc.fillRect(x, y, s, s);
+    const c = {bg: false, edge: false, ci: Math.round(t * NS)};
+    lc.fillStyle = lc.strokeStyle = SLATE[c.ci];
+    if (st.id === 'contour') {                                            // nested rings: more lines where it rises
+      lc.lineWidth = 1; lc.beginPath();
+      for (let r = 1; r <= k; r++) { lc.moveTo(x + s / 2 + r * s / 9, y + s / 2); lc.arc(x + s / 2, y + s / 2, r * s / 9, 0, 6.2832); }
+      lc.stroke();
+    } else draw(lc, st.id, x, y, s, st.id === 'braille' ? Math.round(1 + t * 7) : k, c);
   }
-  lc.globalAlpha = 1;
 }
 
 /* ---------- loop ---------- */
