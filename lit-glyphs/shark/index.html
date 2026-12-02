@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>锤头鲨</title>
+<style>
+/* VOICE: 冷静、警觉、有一点压迫感
+   IDEA: 从正上方看一条锤头鲨在海里巡游，阳光穿过水面照在它背上
+   PICTURE: 整屏字符画，灰阶光照，锤形的头左右扫，身体S形摆动
+   COLOUR and TYPE: 只有灰阶；标题用宋体
+   LAYOUT: 画面铺满，标题和提示压在左下，风格切换在右下 */
+:root{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:#0b0b0b;color:#d8d8d8;overflow:hidden;font:15px/1.5 -apple-system,"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Microsoft YaHei",sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation}
+.cap{position:fixed;left:max(18px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));pointer-events:none}
+.cap h1{margin:0;font:600 clamp(24px,5vw,34px)/1.1 "Songti SC","Noto Serif SC","Noto Serif CJK SC",serif;color:#e6e6e6}
+.cap p{margin:6px 0 0;color:#7c7c7c;font-size:14px}
+button{position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(16px,env(safe-area-inset-bottom));min-height:44px;padding:0 16px;border-radius:22px;border:1px solid #3a3a3a;background:rgba(20,20,20,.82);color:#e0e0e0;font:15px/1 inherit;font-family:inherit;cursor:pointer;backdrop-filter:blur(6px)}
+button:focus-visible{outline:2px solid #e0e0e0;outline-offset:3px}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="从正上方看一条用字符画成的锤头鲨在海里游，点一下它会急转冲向你点的方向"></canvas>
+<div class="cap"><h1>锤头鲨</h1><p>点一下，它会急转冲过去</p></div>
+<button id="sw" aria-label="切换字符风格">字符：四分块</button>
+<script>
+{
+const STYLES = [
+  {id: 'quad', name: '四分块', k: 1.0, n: 5},
+  {id: 'dots', name: '点数密度', k: 1.1, n: 6},
+  {id: 'dice', name: '骰子', k: 1.45, n: 7},
+  {id: 'bagua', name: '八卦', k: 1.35, n: 4},
+  {id: 'water', name: '水纹', k: 1.25, n: 4},
+  {id: 'arrow', name: '箭头流向', k: 1.35, n: 4},
+  {id: 'hanzi', name: '汉字', k: 1.6, n: 9},
+];
+const HANZI = '丶冫氵汐沙波浪潮濤';
+const CJK = '"PingFang SC","Hiragino Sans GB","Noto Sans CJK SC","Source Han Sans SC","Microsoft YaHei",sans-serif';
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+let styleIdx = 0;
+try { const v = +localStorage.getItem('lit-shark-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}
+
+/* sunlight through the surface, from above and a little to the upper left (screen space, y down) */
+const L = (() => { const x = -0.38, y = -0.46, z = 0.8, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
+/* ---------- the hammerhead from above. Shark space: x forward (hammer +), y across, z up toward us, unit = length ---------- */
+const W_ = {cx: 0, cy: 0, Lw: 300, th: 0, th0: 0, bend: 0, ph: 0, amp: 0.035, boost: 0, turnTo: 0, turnOff: 0};
+let ALB = 0.38, SPEC = 0.2, SPOW = 20;
+const WK = [[-0.32, 0.012], [-0.25, 0.02], [-0.15, 0.036], [-0.02, 0.058], [0.1, 0.066], [0.22, 0.058], [0.32, 0.042], [0.38, 0.032], [0.42, 0.02], [0.44, 0.0]];
+function spline(K, x) {
+  let i = 0; while (i < K.length - 2 && x > K[i + 1][0]) i++;
+  const p0 = K[Math.max(0, i - 1)], p1 = K[i], p2 = K[i + 1], p3 = K[Math.min(K.length - 1, i + 2)];
+  const t = clamp((x - p1[0]) / (p2[0] - p1[0])), t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+}
+const halfW = x => Math.max(0, spline(WK, x));
+/* swimming wave: small at the hammer (it sweeps its head), growing toward the tail, running backward */
+const wave = x => W_.amp * (0.2 + 0.8 * Math.pow(clamp((0.42 - x) / 0.97), 2)) * Math.sin(W_.ph + 6.2 * x) + W_.bend * Math.pow(clamp((0.2 - x) / 0.75), 2);
+function shark(x, y) {
+  let z = -9;
+  const yc = y - wave(x);
+  const slope = (wave(x + 0.01) - wave(x - 0.01)) / 0.02;   // the body rolls a little into each bend
+  // body
+  if (x > -0.33 && x < 0.44) {
+    const w = halfW(x), v = yc / Math.max(1e-4, w);
+    if (Math.abs(v) < 1) {
+      z = 0.85 * w * Math.sqrt(1 - v * v) + 0.25 * slope * yc;
+      ALB = 0.36 + 0.08 * Math.abs(v) ** 3; SPEC = 0.25; SPOW = 26;          // flanks a shade lighter: countershading
+      for (let k = 0; k < 5; k++) {                                           // gill slits along the flanks
+        const gx = 0.3 - k * 0.016;
+        if (Math.abs(x - gx) < 0.0035 && Math.abs(v) > 0.72) ALB = 0.18;
+      }
+      // tall first dorsal fin, seen edge-on from above: a narrow blade, lit on one side
+      if (x > -0.03 && x < 0.13) {
+        const u = (x + 0.03) / 0.16, hgt = 0.04 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.25)), 0.8);
+        z += hgt * Math.exp(-((yc / (0.012 + 0.012 * u)) ** 2));
+      }
+      if (x > -0.23 && x < -0.17) z += 0.012 * Math.sin(Math.PI * (x + 0.23) / 0.06) * Math.exp(-((yc / 0.01) ** 2));    // second dorsal
+    }
+  }
+  // the hammer: a flat blade across the head, scalloped front edge, eyes at the tips
+  {
+    const hx = x - 0.0, sy = Math.abs(yc);
+    if (sy < 0.135) {
+      const q = sy / 0.135;
+      const front = 0.465 - 0.022 * q * q - 0.003 * Math.abs(Math.sin(sy * 70)) - 0.006 * Math.exp(-((yc / 0.012) ** 2));
+      const chord = 0.042 + 0.045 * Math.exp(-((sy / 0.04) ** 2));
+      const tipR = q > 0.93 ? Math.sqrt(Math.max(0, 1 - ((q - 0.93) / 0.07) ** 2)) : 1;   // rounded tips
+      const back = front - chord * tipR;
+      if (hx <= front && hx >= back + (1 - tipR) * chord * 0.5) {
+        const t = (hx - back) / Math.max(1e-4, front - back);
+        const zh = 0.022 * Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2)) * (0.6 + 0.4 * (1 - q)) + 0.006 + 0.25 * slope * yc;
+        if (zh > z) { z = zh; ALB = 0.38; SPEC = 0.25; SPOW = 26; }
+        if (Math.hypot(sy - 0.126, hx - (front - chord * 0.45)) < 0.0085) { z += 0.004; ALB = 0.06; SPEC = 0.7; SPOW = 40; }   // eyes
+      }
+    }
+  }
+  // fins: falcate pectorals swept back, small pelvics; flat blades that tilt with the beat
+  for (const sg of [-1, 1]) {
+    for (const [rx, rw, len, ang, wid] of [[0.2, 0.05, 0.155, 1.0, 0.05], [-0.12, 0.026, 0.05, 1.05, 0.024]]) {
+      const ry = sg * rw + wave(rx), a = sg * (Math.PI / 2 + ang);
+      const ca = Math.cos(a), sa = Math.sin(a), dx = x - rx, dy = y - ry;
+      const u = (dx * ca + dy * sa) / len, q = (-dx * sa + dy * ca) / len;
+      if (u <= 0 || u >= 1) continue;
+      const lead = -sg * q;
+      const wf = wid / len * 2 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.12)), 0.8) * (1 - 0.7 * u);
+      const curve = 0.12 * u * u;                                             // falcate: the tip curls back
+      if (lead > wf * 0.5 - curve || lead < -wf * 0.5 - curve) continue;
+      const tilt = Math.tan(0.25 * Math.sin(W_.ph + 1));
+      const zf = 0.018 - 0.01 * u + tilt * lead * len + 0.25 * slope * (y - wave(x));
+      if (zf > z) { z = zf; ALB = 0.36 + 0.04 * u; SPEC = 0.22; SPOW = 22; }
+    }
+  }
+  // tail: the tall upper lobe of the caudal fin, seen from above as a narrow blade swinging with the wave
+  if (x <= -0.3 && x > -0.56) {
+    const u = (-0.3 - x) / 0.26, hw = 0.012 + 0.008 * Math.sin(Math.PI * Math.min(1, u * 1.6)) - 0.011 * u;   // flows on from the tail stock
+    if (Math.abs(yc) < hw) {
+      const zt = 0.03 * (1 - 0.5 * u) * Math.sqrt(1 - (yc / hw) ** 2) + 0.25 * slope * yc;
+      if (zt > z) { z = zt; ALB = 0.34; SPEC = 0.22; SPOW = 22; }
+    }
+    const lu = (-0.33 - x) / 0.1, ly = yc - 0.012 - 0.03 * lu;            // the short lower lobe, splayed a little
+    if (lu > 0 && lu < 1 && Math.abs(ly) < 0.012 * (1 - lu) + 0.002) {
+      const zl = 0.012 * (1 - lu) + 0.25 * slope * yc;
+      if (zl > z) { z = zl; ALB = 0.32; SPEC = 0.2; SPOW = 20; }
+    }
+  }
+  return z;
+}
+
+/* ---------- marine snow; a tap makes the shark dart round toward it ---------- */
+let snow = [];
+function swim(e) {
+  W_.boost = 1;
+  if (e && e.clientX != null) {
+    const want = Math.atan2(e.clientY - W_.cy, e.clientX - W_.cx);
+    W_.turnTo = clamp(Math.atan2(Math.sin(want - W_.th), Math.cos(want - W_.th)), -1.6, 1.6);
+  }
+}
+
+/* ---------- grid ---------- */
+let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY;
+function alloc(n) {
+  GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
+  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n);
+}
+function buildGrid(h, T) {
+  NX = Math.ceil(W / h); NY = Math.ceil(H / h);
+  const n = NX * NY;
+  if (!GH || GH.length < n) alloc(n);
+  GK.fill(0, 0, n);
+  const Lw = W_.Lw, c = Math.cos(W_.th), s = Math.sin(W_.th), R = Lw * 0.6;
+  const I0 = Math.max(0, Math.floor((W_.cx - R) / h)), I1 = Math.min(NX - 1, Math.ceil((W_.cx + R) / h));
+  const J0 = Math.max(0, Math.floor((W_.cy - R) / h)), J1 = Math.min(NY - 1, Math.ceil((W_.cy + R) / h));
+  for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) {
+    const dx = I * h + h / 2 - W_.cx, dy = J * h + h / 2 - W_.cy;
+    const z = shark((dx * c + dy * s) / Lw, (-dx * s + dy * c) / Lw);
+    if (z < -5) continue;
+    const o = J * NX + I;
+    GH[o] = z * Lw; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = 1;
+  }
+  for (let J = 0; J < NY; J++) for (let I = 0; I < NX; I++) {
+    const o = J * NX + I;
+    if (!GK[o]) continue;
+    const g = k => GK[k] ? GH[k] : GH[o];                     // one-sided at the silhouette
+    const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = J > 0 ? g(o - NX) : GH[o], hd = J < NY - 1 ? g(o + NX) : GH[o];
+    const gx = (hr - hl) / (2 * h) * 1.3, gy = (hd - hu) / (2 * h) * 1.3;
+    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.2) / 1.2);
+    const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
+    // sunlight through the moving surface: a drifting net of caustics across the back
+    const X = I * h, Y = J * h;
+    const ca = caustic(X, Y, T);
+    const rim = 0.18 * (1 - nz) ** 2;
+    GV[o] = GA[o] * (0.18 + 0.8 * diff * (0.75 + 0.6 * ca)) + sp + rim;
+    GX[o] = gx; GY[o] = gy;
+  }
+}
+function caustic(X, Y, T) {
+  const a = Math.sin(X * 0.035 + T * 0.8 + Math.sin(Y * 0.027 + T * 0.45) * 2.2);
+  const b = Math.sin(Y * 0.04 - T * 0.6 + Math.sin(X * 0.022 - T * 0.3) * 2.2);
+  return Math.pow(Math.max(0, 1 - Math.abs(a + b) * 0.8), 3);   // bright where the two wave sets cancel: thin bright lines
+}
+
+/* ---------- glyphs ---------- */
+const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
+const PIPS = [[], [[.5, .5]], [[.3, .3], [.7, .7]], [[.3, .3], [.5, .5], [.7, .7]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.3, .3], [.7, .3], [.5, .5], [.3, .7], [.7, .7]],
+  [[.3, .28], [.7, .28], [.3, .5], [.7, .5], [.3, .72], [.7, .72]]];
+function dots(ctx, x, y, s, list, r) {
+  ctx.beginPath();
+  for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+  ctx.fill();
+}
+function draw(ctx, id, x, y, s, level, c) {
+  if (id === 'quad') {
+    const h = s / 2, rank = [0, 3, 1, 2].sort((a, b) => c.sub[b] - c.sub[a]);
+    for (let k = 0; k < level; k++) { const q = rank[k]; ctx.fillRect(x + (q & 1) * h, y + (q >> 1) * h, h, h); }
+  } else if (id === 'dots') {
+    dots(ctx, x, y, s, DOTS[level], Math.max(0.9, s * 0.12));
+  } else if (id === 'dice') {
+    if (!level) return;
+    if (!c.bg) { ctx.save(); ctx.globalAlpha = 0.35; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.roundRect(x + 1.2, y + 1.2, s - 2.4, s - 2.4, s * 0.18); ctx.stroke(); ctx.restore(); }
+    dots(ctx, x, y, s, PIPS[level], Math.max(0.7, s * 0.075));
+  } else if (id === 'bagua') {
+    const th = Math.max(1, s * 0.12), x1 = x + s * 0.12, x2 = x + s * 0.88, g1 = x + s * 0.42, g2 = x + s * 0.58;
+    if (c.bg) { ctx.fillRect(x1, y + s * 0.5 - th / 2, g1 - x1, th); ctx.fillRect(g2, y + s * 0.5 - th / 2, x2 - g2, th); return; }
+    const order = c.ny < -0.08 ? [0, 1, 2] : c.ny > 0.08 ? [2, 1, 0] : [1, 0, 2];
+    const solid = [false, false, false];
+    for (let k = 0; k < level; k++) solid[order[k]] = true;
+    for (let k = 0; k < 3; k++) {
+      const yy = y + s * (0.24 + k * 0.26) - th / 2;
+      if (solid[k]) ctx.fillRect(x1, yy, x2 - x1, th);
+      else { ctx.fillRect(x1, yy, g1 - x1, th); ctx.fillRect(g2, yy, x2 - g2, th); }
+    }
+  } else if (id === 'water') {
+    if (!level || c.bg) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.08)); return; }
+    const g = Math.hypot(c.gx, c.gy), a = g > 0.02 ? Math.atan2(c.gy, c.gx) + Math.PI / 2 : 0;
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
+    ctx.lineWidth = Math.max(0.8, s * 0.09); ctx.lineCap = 'round'; ctx.beginPath();
+    for (let k = 0; k < level; k++) {
+      const oy = (k - (level - 1) / 2) * s * 0.24;
+      for (let q = 0; q <= 8; q++) { const u = -0.42 + q * 0.105, px = u * s, py = oy + Math.sin(u * 7.5) * s * 0.1; q ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+    }
+    ctx.stroke(); ctx.restore();
+  } else if (id === 'arrow') {
+    const g = Math.hypot(c.gx, c.gy);
+    if (c.bg || g < 0.04 || !level) { dots(ctx, x, y, s, DOTS[1], Math.max(0.7, s * 0.07)); return; }
+    const a = Math.round(Math.atan2(-c.gy, -c.gx) / (Math.PI / 4)) * (Math.PI / 4);
+    ctx.save(); ctx.translate(x + s / 2, y + s / 2); ctx.rotate(a);
+    ctx.lineWidth = 0.6 + level * 0.45; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    const Ln = s * 0.36, hd = s * 0.2;
+    ctx.beginPath(); ctx.moveTo(-Ln, 0); ctx.lineTo(Ln, 0); ctx.moveTo(Ln - hd, -hd); ctx.lineTo(Ln, 0); ctx.lineTo(Ln - hd, hd); ctx.stroke(); ctx.restore();
+  } else {
+    ctx.fillText(HANZI[c.bg ? 0 : level], x + s / 2, y + s / 2 + s * 0.04);
+  }
+}
+
+/* ---------- frame ---------- */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const LO = 0.05, HI = 0.68;
+let cell = 8;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * STYLES[styleIdx].k);
+  const tall = H > W;
+  W_.th0 = tall ? -Math.PI / 2 : 0;                               // on a tall screen the shark swims up the screen
+  const len = tall ? H : W, wid = tall ? W : H;
+  W_.Lw = tall ? Math.min(len * 0.68, wid * 1.35) : Math.min(len * 0.62, wid * 0.88);   // room to turn across the short side
+  snow = Array.from({length: Math.round(W * H / 16000)}, () => ({x: rnd(0, W), y: rnd(0, H), z: rnd(0.3, 1)}));
+}
+function update(T, dt) {
+  W_.boost = Math.max(0, W_.boost - dt / 2.2);
+  W_.ph += dt * 6.283 * (0.75 + 1.1 * W_.boost);
+  W_.amp = 0.032 + 0.03 * W_.boost;
+  // a tap turns it quickly; the turn then eases back into its slow wandering
+  W_.turnOff += (W_.turnTo - W_.turnOff) * Math.min(1, dt * 4);
+  W_.turnTo *= Math.exp(-dt / 5);
+  const th = W_.th0 + 0.28 * Math.sin(T * 0.12) + 0.08 * Math.sin(T * 0.33 + 1) + W_.turnOff;
+  const dth = 0.28 * 0.12 * Math.cos(T * 0.12) + 0.08 * 0.33 * Math.cos(T * 0.33 + 1) + (W_.turnTo - W_.turnOff) * 4;
+  W_.th = th; W_.bend = clamp(-dth * 0.5, -0.12, 0.12);
+  const f = [Math.cos(th), Math.sin(th)];
+  W_.cx = W / 2 - f[0] * W_.Lw * 0.0 + W * 0.02 * Math.sin(T * 0.09);
+  W_.cy = H / 2 - f[1] * W_.Lw * 0.0 + H * 0.02 * Math.sin(T * 0.11);
+  // marine snow drifts past opposite to the swimming direction
+  for (const p of snow) {
+    p.x -= f[0] * dt * W_.Lw * (0.05 + 0.08 * W_.boost) * p.z; p.y -= f[1] * dt * W_.Lw * (0.05 + 0.08 * W_.boost) * p.z;
+    if (p.x < -5) p.x = W + 5; if (p.x > W + 5) p.x = -5; if (p.y < -5) p.y = H + 5; if (p.y > H + 5) p.y = -5;
+  }
+}
+
+function render(T) {
+  const st = STYLES[styleIdx], s = cell, h = s / 2;
+  buildGrid(h, T);
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  ctx.fillStyle = '#0b0b0b'; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  if (st.id === 'hanzi') ctx.font = `400 ${Math.round(s * 0.9)}px ${CJK}`;
+  const flecks = new Set();
+  for (const p of snow) flecks.add(Math.floor(p.y / s) * cols + Math.floor(p.x / s));
+  const sub = [0, 0, 0, 0];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s;
+    let n = 0, v = 0, gx = 0, gy = 0, ny = 0;
+    for (let k = 0; k < 4; k++) {
+      const I = 2 * i + (k & 1), J = 2 * j + (k >> 1);
+      if (I >= NX || J >= NY) { sub[k] = 0; continue; }
+      const o = J * NX + I;
+      if (GK[o]) { n++; v += GV[o]; gx += GX[o]; gy += GY[o]; sub[k] = GV[o]; } else sub[k] = 0;
+    }
+    let c;
+    if (n >= 2) {
+      v /= n; gx /= n; gy /= n;
+      const l = Math.hypot(gx, gy, 1); ny = -gy / l;
+      c = {v, gx, gy, ny, sub, bg: false};
+    } else {
+      // open water below: faint caustic light and drifting snow
+      const ca = caustic(x0, y0, T);
+      const bv = 0.05 + 0.1 * ca;
+      const fleck = flecks.has(j * cols + i);
+      if (!fleck && hash(i, j) > 0.005 + 0.25 * ca) continue;
+      const vv = fleck ? 0.18 : bv;
+      c = {v: vv, gx: 0, gy: 0, ny: 0, sub: [vv, vv, vv, vv], bg: true};
+    }
+    const t = clamp((c.v - LO) / (HI - LO));
+    let level = Math.min(st.n - 1, Math.floor(t * (st.n - 1) + BAYER[(j & 3) * 4 + (i & 3)]));
+    if (c.bg) level = st.id === 'quad' ? 1 : Math.min(level, 1);
+    const g = Math.round(c.bg ? 18 + 237 * c.v : 18 + 237 * Math.pow(0.22 + 0.78 * t, 0.9));
+    ctx.fillStyle = ctx.strokeStyle = `rgb(${g},${g},${g})`;
+    draw(ctx, st.id, x0, y0, s, level, c);
+  }
+}
+
+let last = 0, prevT = 0;
+const t0 = performance.now();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => (performance.now() - t0) / 1000;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - last < 1000 / 30) return;
+  last = ms;
+  const T = now(), dt = Math.min(0.05, T - prevT); prevT = T;
+  update(still ? 3 : T, still && W_.boost <= 0 ? 0 : dt);
+  render(still ? 3 : T);
+}
+
+/* ---------- interaction ---------- */
+cv.addEventListener('click', e => swim(e));
+const sw = document.getElementById('sw');
+function setStyle(i) {
+  styleIdx = i; sw.textContent = '字符：' + STYLES[i].name;
+  try { localStorage.setItem('lit-shark-style', String(i)); } catch (e) {}
+  layout();
+}
+sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
+addEventListener('keydown', e => {
+  const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
+  if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement !== sw) { e.preventDefault(); swim(null); } }
+});
+addEventListener('resize', layout);
+setStyle(styleIdx);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
