@@ -101,6 +101,7 @@ function profile() {
    ago (up to ~0.9 s at a tentacle tip), so a surge stretches them below and a sway sweeps them
    sideways. LAG holds that older frame's offset from the present one, in screen units of R. */
 const HIST = [], LAGN = 32, LAGMAX = 1.0, LAGU = new Float32Array(LAGN + 1), LAGV = new Float32Array(LAGN + 1);
+const LAGA = new Float32Array(LAGN + 1), LAGC = new Float32Array(LAGN + 1);   // the sway then minus now; the squeeze then
 function lagTable() {
   const c = Math.cos(J.tilt), s = Math.sin(J.tilt), R = J.R;
   for (let k = 0; k <= LAGN; k++) {
@@ -109,12 +110,14 @@ function lagTable() {
     for (let i = HIST.length - 1; i >= 0; i--) { p = HIST[i]; if (HIST[i].t <= tt) break; }
     const dx = p.x - J.cx, dy = p.y - J.cy;
     LAGU[k] = (dx * c + dy * s) / R; LAGV[k] = clamp((-dx * s + dy * c) / R, -0.15, 0.6);
+    LAGA[k] = p.a - J.tilt; LAGC[k] = p.c;
   }
 }
-const LG = [0, 0];
+const LG = [0, 0, 0, 0];
 function lagAt(tau) {
   const f = clamp(tau / LAGMAX) * LAGN, k = Math.min(LAGN - 1, Math.floor(f)), w = f - k;
   LG[0] = LAGU[k] + (LAGU[k + 1] - LAGU[k]) * w; LG[1] = LAGV[k] + (LAGV[k + 1] - LAGV[k]) * w;
+  LG[2] = LAGA[k] + (LAGA[k + 1] - LAGA[k]) * w; LG[3] = LAGC[k] + (LAGC[k + 1] - LAGC[k]) * w;
 }
 
 /* ---------- the half-cell grid the points land in ---------- */
@@ -197,7 +200,7 @@ function arms(step) {
       const th = ang + 0.6 + 4.5 * s + 0.4 * Math.sin(0.5 * T + A.tw);   // the ribbon's facing, twisting down its length
       const e1x = Math.cos(th), e1z = Math.sin(th), e2x = -e1z, e2z = e1x;
       lagAt(0.55 * s);
-      const lu = LG[0], lv = LG[1], shade = 0.55 + 0.45 * sstep(0.0, 0.25, s);
+      const lu = LG[0] - LG[2] * s * A.len * CA, lv = LG[1], shade = 0.55 + 0.45 * sstep(0.0, 0.25, s);
       const m = Math.max(8, Math.ceil(TAU * wa * 1.2 / step));
       for (let i = 0; i < m; i++) {
         const psi = i * TAU / m, cp = Math.cos(psi), sp = Math.sin(psi);
@@ -218,10 +221,15 @@ function tentacles(step) {
     const ca = Math.cos(P.a + J.yaw), sa = Math.sin(P.a + J.yaw), n = Math.ceil(P.len / step);
     for (let q = 0; q <= n; q++) {
       const s = q / n;
-      const x = ca * rm * (1 - 0.3 * s) + 0.26 * Math.pow(s, 1.3) * Math.sin(0.7 * T - 3.4 * s + P.ph) + 0.08 * s * s * Math.sin(1.3 * T - 6 * s + P.ph * 2);
-      const z = sa * rm * (1 - 0.3 * s) + 0.15 * s * Math.cos(0.6 * T - 3 * s + P.ph);
       lagAt(0.9 * s);
-      splat(x, -0.04 - s * P.len, z, LG[0], LG[1], 0, 0, 1, (0.3 + 0.28 * (0.5 + 0.5 * sa)) * (1 - 0.6 * s), 0, 1, 3);
+      // the rim's squeeze reaches each part late: open, the strands splay out a little; squeezed, they are
+      // drawn in. So every pulse sends a flick down them. The wave of their own is kept small.
+      const spread = 1 + s * (0.12 * (1 - LG[3]) - 0.28 * LG[3]);       // tips at most 1.12× the rim open, 0.72× squeezed
+      const x = ca * rm * spread + 0.12 * Math.pow(s, 1.3) * Math.sin(0.7 * T - 3.4 * s + P.ph) + 0.04 * s * s * Math.sin(1.3 * T - 6 * s + P.ph * 2);
+      const z = sa * rm * spread + 0.08 * s * Math.cos(0.6 * T - 3 * s + P.ph);
+      const drop = 0.04 + s * P.len;
+      // and they swing with the bell's rocking, the lower part following the sway of a moment ago
+      splat(x, -drop, z, LG[0] - LG[2] * drop * CA, LG[1], 0, 0, 1, (0.3 + 0.28 * (0.5 + 0.5 * sa)) * (1 - 0.6 * s), 0, 1, 3);
     }
   }
 }
@@ -239,10 +247,10 @@ function update(T, dt) {
   J.vy += (-squeeze * J.R * (0.55 + 0.7 * J.boost) + J.R * 0.18 + (J.home - J.cy) * 0.6) * dt;
   J.vy *= Math.exp(-1.6 * dt);
   J.cy += J.vy * dt;
-  J.tilt = 0.06 * Math.sin(T * 0.17) + 0.025 * Math.sin(T * 0.41 + 1);   // upright; only a slight sway
+  J.tilt = 0.09 * Math.sin(T * 0.23) + 0.035 * Math.sin(T * 0.53 + 1);   // upright, rocking gently
   J.cx = W / 2 + W * 0.05 * Math.sin(T * 0.07);
   J.yaw = 0.18 * Math.sin(T * 0.13);                                // a slow twist one way and back, never a spin
-  HIST.push({t: T, x: J.cx, y: J.cy});
+  HIST.push({t: T, x: J.cx, y: J.cy, a: J.tilt, c: J.c});
   while (HIST.length > 2 && HIST[1].t < T - LAGMAX - 0.1) HIST.shift();
   lagTable();
   for (const p of snow) {                                            // marine snow sinks; it slides past as the jelly rises
