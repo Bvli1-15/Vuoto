@@ -6,8 +6,8 @@
 <title>水母</title>
 <style>
 /* VOICE: 慢、软、透亮
-   IDEA: 平视一只水母在暗水里一张一合地往上游，光从上方照下来
-   PICTURE: 整屏字符画，灰阶光照；钟形的伞盖是一个有体积的穹顶，放射条纹绕着它走，边缘透亮；四条带褶的口腕和一圈细触手垂在下面
+   IDEA: 从下往上看一只水母在暗水里一张一合地往上游，光从上方照下来，穿过伞盖
+   PICTURE: 整屏字符画，灰阶光照；钟形伞盖的外壁是有体积的穹顶，从碗口能看见透亮的伞下和四叶生殖腺；四条带褶的口腕从碗心垂下，一圈细触手从伞缘垂下
    COLOUR and TYPE: 只有灰阶；标题用宋体
    LAYOUT: 画面铺满，标题和提示压在左下，风格切换在右下 */
 :root{color-scheme:dark}
@@ -22,7 +22,7 @@ button:focus-visible{outline:2px solid #e0e0e0;outline-offset:3px}
 </style>
 </head>
 <body>
-<canvas id="cv" aria-label="平视一只用字符画成的水母，在暗水里一张一合地往上游；点一下它会猛地一缩，往上窜"></canvas>
+<canvas id="cv" aria-label="从下往上看一只用字符画成的水母，在暗水里一张一合地往上游，能看见伞盖里面；点一下它会猛地一缩，往上窜"></canvas>
 <div class="cap"><h1>水母</h1><p>点一下，它会猛地一缩，往上窜</p></div>
 <button id="sw" aria-label="切换字符风格">字符：方块阴影</button>
 <script>
@@ -50,133 +50,170 @@ const TAU = Math.PI * 2;
 let styleIdx = 0;
 try { const v = +localStorage.getItem('lit-jelly-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}
 
-/* light from above, a little to the left and toward us (screen space, y down) */
-const L = (() => { const x = -0.34, y = -0.82, z = 0.46, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
-const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
 
 /* ======================================================================================
-   The jellyfish, seen from the side. Jelly space: u across, v down, z toward us; unit = the
-   bell's radius at rest; v = 0 at the bell's margin. Each part gives the depth of its front
-   surface toward us; ALB, SPEC, SPOW and PART (1 bell, 2 oral arm, 3 tentacle) describe it.
+   The jellyfish, seen from a little below. World space: x right, y up, z toward the viewer's
+   side; unit = the bell's radius at rest; the bell's margin is at y = 0 round the axis. The
+   camera sits below and looks up by ALPHA, so the bowl's rim shows as an ellipse and the inside
+   of the bowl (the subumbrella) shows through it.
 
-   Everything that depends only on the height v — the bell's radius there, and where each oral
-   arm and tentacle crosses that height — is worked out once per row and kept for the frame
-   (rows 0.004 units apart, well under a pixel), so a point only has to compare against it.
+   Each surface is laid out as points (rings round the axis for the bell, rings round each oral
+   arm, a line for each tentacle), close enough that every half cell gets one. Each point is
+   projected; the nearest one in each half cell wins and keeps its normal, albedo and part
+   (1 bell outside, 4 bell inside, 5 rim, 2 oral arm, 3 tentacle). Light is worked out after.
    ====================================================================================== */
+const ALPHA = 0.5, CA = Math.cos(ALPHA), SA = Math.sin(ALPHA);       // ~29° up
+const nrm3 = (x, y, z) => { const l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; };
+const VC = {x: 0, y: -SA, z: CA};                                    // toward the camera
+const LW = nrm3(-0.32, 1, 0.3);                                      // light from above, a little left and toward us
+const HW = nrm3(LW.x + VC.x, LW.y + VC.y, LW.z + VC.z);
+// the light on screen (y down, z toward us), for the glyphs that turn their lit side
+const L = (() => { const x = LW.x, y = -(LW.y * CA + LW.z * SA), z = LW.x * VC.x + LW.y * VC.y + LW.z * VC.z, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
 const J = {cx: 0, cy: 0, R: 100, tilt: 0, ph: 0, c: 0, cPrev: 0, boost: 0, vy: 0, home: 0, yaw: 0, T: 0};
-let ALB = 0.4, SPEC = 0.3, SPOW = 30, PART = 0, MINW = 0.02;
-const NA = 4, NT = 10;
-const ARMS = Array.from({length: NA}, (_, k) => ({a: k * Math.PI / 2 + Math.PI / 4, len: 2.2 + 0.25 * Math.sin(k * 1.9), ph: k * 1.7}));
-const TENT = Array.from({length: NT}, (_, j) => ({a: j * TAU / NT + 0.11 * Math.sin(j * 2.3), len: 2.6 + 0.7 * ((j * 0.618) % 1), ph: j * 1.7}));
+const NA = 4, NT = 12;
+const ARMS = Array.from({length: NA}, (_, k) => ({a: k * Math.PI / 2 + Math.PI / 4, len: 2.0 + 0.3 * Math.sin(k * 1.9), ph: k * 1.7}));
+const TENT = Array.from({length: NT}, (_, j) => ({a: j * TAU / NT + 0.12 * Math.sin(j * 2.3), len: 2.5 + 0.8 * ((j * 0.618) % 1), ph: j * 1.7}));
 
 // contraction 0 (open) … 1 (closed): a quick squeeze, then a slow relax
 const contraction = ph => ph < 0.26 ? sstep(0, 0.26, ph) : 1 - sstep(0.26, 1, ph);
 
-/* the bell: a dome of revolution with round cross-sections, so its front surface stands sqrt(r² − u²)
-   toward us. The squeeze comes from the margin: the rim pulls in and curls under, the dome rounds up a
-   little, the top hardly moves. Relaxed, the rim flares slightly. */
-let SQ = 0, HB = 0.92;
-function bellR(s) {                                                   // s: 0 at the top … 1 at the margin
+/* the bell's outline: radius r and height y at s (0 the top … 1 the margin), outside and inside.
+   The squeeze comes from the margin: the rim pulls in and curls under, the dome rounds up a little,
+   the top hardly moves; relaxed, the rim flares slightly. The jelly is thick at the top and thin at
+   the rim, so the inside surface starts lower down. */
+let SQ = 0, HB = 0.9;
+function bellR(s) {
   const base = Math.pow(Math.sin(Math.min(1, s) * Math.PI / 2), 0.62);
   return base * (1 - 0.22 * SQ * sstep(0.15, 1, s)) * (1 - 0.1 * SQ * sstep(0.7, 1, s)) * (1 + 0.05 * (1 - J.c) * sstep(0.8, 1, s));
 }
+const PN = 400, PO = new Float32Array((PN + 1) * 2), PI_ = new Float32Array((PN + 1) * 2);   // (r, y) outside, inside
+function profile() {
+  for (let k = 0; k <= PN; k++) {
+    const s = k / PN, r = bellR(s);
+    PO[2 * k] = r; PO[2 * k + 1] = HB * (1 - s);
+    PI_[2 * k] = Math.max(0, r * 0.94 - 0.03 * s); PI_[2 * k + 1] = HB * 0.66 * Math.pow(1 - s, 1.15);
+  }
+}
 
 /* the strands trail: a point far down an arm or tentacle sits where the bell's frame put it a moment
-   ago (up to ~0.9 s for a tentacle tip), so a surge stretches them out below and a sway sweeps them
-   sideways. LAG holds the offset of that older frame from the present one, in jelly units. */
-const HIST = [], LAGN = 32, LAGMAX = 1.0, LAGU = new Float32Array(LAGN + 1), LAGV = new Float32Array(LAGN + 1), LAGA = new Float32Array(LAGN + 1);
+   ago (up to ~0.9 s at a tentacle tip), so a surge stretches them below and a sway sweeps them
+   sideways. LAG holds that older frame's offset from the present one, in screen units of R. */
+const HIST = [], LAGN = 32, LAGMAX = 1.0, LAGU = new Float32Array(LAGN + 1), LAGV = new Float32Array(LAGN + 1);
 function lagTable() {
   const c = Math.cos(J.tilt), s = Math.sin(J.tilt), R = J.R;
   for (let k = 0; k <= LAGN; k++) {
-    const tau = LAGMAX * k / LAGN, tt = J.T - tau;
+    const tt = J.T - LAGMAX * k / LAGN;
     let p = HIST[HIST.length - 1];
     for (let i = HIST.length - 1; i >= 0; i--) { p = HIST[i]; if (HIST[i].t <= tt) break; }
     const dx = p.x - J.cx, dy = p.y - J.cy;
-    LAGU[k] = (dx * c + dy * s) / R; LAGV[k] = (-dx * s + dy * c) / R; LAGA[k] = p.a - J.tilt;
+    LAGU[k] = (dx * c + dy * s) / R; LAGV[k] = clamp((-dx * s + dy * c) / R, -0.15, 0.6);
   }
 }
-function lagAt(tau, out) {
+const LG = [0, 0];
+function lagAt(tau) {
   const f = clamp(tau / LAGMAX) * LAGN, k = Math.min(LAGN - 1, Math.floor(f)), w = f - k;
-  out[0] = LAGU[k] + (LAGU[k + 1] - LAGU[k]) * w; out[1] = LAGV[k] + (LAGV[k + 1] - LAGV[k]) * w; out[2] = LAGA[k] + (LAGA[k + 1] - LAGA[k]) * w;
-}
-const LG = [0, 0, 0];
-// where a strand that starts at v0 crosses height v: its s along it, centre (uc, zc), or s < 0 if it does not
-function strand(v, v0, len, lag, out) {
-  const s0 = (v - v0) / len;
-  if (s0 < -0.05 || s0 > 1.3) { out.s = -1; return; }
-  lagAt(lag * clamp(s0), LG);
-  const dv = clamp(LG[1], -0.12, 0.6);
-  const s = (v - v0 - dv) / len;
-  out.s = s; out.du = LG[0] - LG[2] * (v - v0);           // older position, and the older tilt turning it
+  LG[0] = LAGU[k] + (LAGU[k + 1] - LAGU[k]) * w; LG[1] = LAGV[k] + (LAGV[k + 1] - LAGV[k]) * w;
 }
 
-const ROW_DV = 0.004, ROW_TOP = -1.3, ROW_N = Math.ceil((4.0 - ROW_TOP) / ROW_DV);
-const RST = new Int32Array(ROW_N).fill(-1), RBS = new Float32Array(ROW_N), RBR = new Float32Array(ROW_N);
-const RA = new Float32Array(ROW_N * NA * 4), RT = new Float32Array(ROW_N * NT * 4);   // per strand: uc, zc, half-width (0: none), albedo
-let FRAME = 0;
-const SO = {s: 0, du: 0};
-function fillRow(k, v) {
-  const T = J.T, s = (v + HB) / HB;
-  RBS[k] = s; RBR[k] = s < 0 ? -1 : bellR(Math.min(s, 1));
-  // oral arms: frilled tubes from the mouth, swinging gently round the axis; the bell shades their top
-  for (let a = 0; a < NA; a++) {
-    const A = ARMS[a], o = (k * NA + a) * 4;
-    strand(v, -0.12, A.len, 0.55, SO);
-    const sa = SO.s;
-    if (sa < 0 || sa > 1) { RA[o + 2] = 0; continue; }
-    const ang = A.a + J.yaw, reach = 0.13 + 0.2 * sa;
-    RA[o] = Math.cos(ang) * reach + 0.13 * Math.pow(sa, 1.3) * Math.sin(1.0 * T - 4.2 * sa + A.ph) + SO.du;
-    RA[o + 1] = Math.sin(ang) * reach + 0.1 * sa * Math.cos(0.8 * T - 3.6 * sa + A.ph);
-    const ruff = Math.pow(Math.sin(sa * 31 - 1.4 * T + a * 2.1), 2);
-    RA[o + 2] = Math.max(MINW, 0.085 * (1 - 0.5 * sa) * (0.75 + 0.45 * ruff) * (1 - sstep(0.88, 1, sa)));
-    RA[o + 3] = (0.5 + 0.14 * ruff) * (0.5 + 0.5 * sstep(0.0, 0.3, sa));
-  }
-  // tentacles: fine strands from the rim, a slow wave running down each; the far ones dimmer
-  const rm = bellR(1) * 0.96;
-  for (let t = 0; t < NT; t++) {
-    const P = TENT[t], o = (k * NT + t) * 4;
-    strand(v, 0.02, P.len, 0.9, SO);
-    const st = SO.s;
-    if (st < 0 || st > 1) { RT[o + 2] = 0; continue; }
-    const ca = Math.cos(P.a + J.yaw), sa = Math.sin(P.a + J.yaw);
-    RT[o] = ca * rm * (1 - 0.35 * st) + 0.26 * Math.pow(st, 1.3) * Math.sin(0.7 * T - 3.4 * st + P.ph)
-      + 0.08 * st * st * Math.sin(1.3 * T - 6 * st + P.ph * 2) + SO.du;
-    RT[o + 1] = sa * rm * (1 - 0.35 * st) + 0.15 * st * Math.cos(0.6 * T - 3 * st + P.ph);
-    RT[o + 2] = Math.max(MINW, 0.014 * (1 - 0.6 * st));
-    RT[o + 3] = (0.3 + 0.28 * (0.5 + 0.5 * sa)) * (1 - 0.65 * st);
+/* ---------- the half-cell grid the points land in ---------- */
+let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY, GB, GT, GNX, GNY, GNZ, GZERO;
+function alloc(n) {
+  GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
+  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n); GB = new Float32Array(n); GT = new Uint8Array(n);
+  GNX = new Float32Array(n); GNY = new Float32Array(n); GNZ = new Float32Array(n); GZERO = new Float32Array(n);
+}
+let HH = 4, RC = 1, RS = 0;                                           // half-cell size; the sway's cos and sin
+// one point: world position, its lag offset (screen units of R), world normal, albedo, part
+function splat(x, y, z, lu, lv, nx, ny, nz, alb, sp, spw, part) {
+  const xl = x + lu, yl = -(y * CA + z * SA) + lv, R = J.R;
+  const X = J.cx + (xl * RC - yl * RS) * R, Y = J.cy + (xl * RS + yl * RC) * R;
+  const I = Math.floor(X / HH), Jj = Math.floor(Y / HH);
+  if (I < 0 || Jj < 0 || I >= NX || Jj >= NY) return;
+  const o = Jj * NX + I, d = (-y * SA + z * CA) * R;
+  if (GK[o] && d <= GH[o]) return;
+  GH[o] = d; GK[o] = part; GA[o] = alb; GS[o] = sp; GP[o] = spw; GNX[o] = nx; GNY[o] = ny; GNZ[o] = nz;
+  GB[o] = -y * R; GT[o] = part === 3 ? 1 : 0;
+}
+
+/* the bell, one surface (outside or inside): rings a fixed distance apart along the outline */
+function bellSurface(P, inside, step) {
+  let k = 0, acc = 0, next = 0;
+  for (k = 0; k < PN; k++) {
+    const r0 = P[2 * k], y0 = P[2 * k + 1], r1 = P[2 * k + 2], y1 = P[2 * k + 3];
+    const dr = r1 - r0, dy = y1 - y0, seg = Math.hypot(dr, dy);
+    while (next <= acc + seg) {
+      const f = seg ? (next - acc) / seg : 0, r = r0 + dr * f, y = y0 + dy * f, s = (k + f) / PN;
+      // the normal in the (r, y) plane: outward for the outside, toward the hollow for the inside
+      let nr = -dy / seg, ny = dr / seg;
+      if (inside) { nr = -nr; ny = -ny; }
+      const n = Math.max(6, Math.ceil(TAU * r / step)), off = (Math.round(next / step) & 1) * 0.5;
+      for (let i = 0; i < n; i++) {
+        const phi = (i + off) * TAU / n, cp = Math.cos(phi), sp = Math.sin(phi);
+        let yy = y;
+        if (s > 0.88) yy -= 0.06 * sstep(0.88, 1, s) * Math.pow(Math.abs(Math.cos(8 * phi)), 0.6);   // the scalloped rim hangs a little
+        let alb;
+        if (!inside) {
+          const stripe = Math.pow(0.5 + 0.5 * Math.cos(12 * phi), 3) * sstep(0.1, 0.35, s);
+          alb = 0.5 - 0.24 * stripe + 0.12 * sstep(0.85, 1.0, s);
+        } else {
+          // the underside: sixteen fine radial canals, four horseshoe gonads round the middle
+          const canal = Math.pow(0.5 + 0.5 * Math.cos(16 * phi), 14) * sstep(0.2, 0.5, s);
+          const gonad = Math.exp(-(((s - 0.32) / 0.11) ** 2)) * Math.pow(Math.abs(Math.sin(2 * phi)), 0.7);
+          alb = 0.42 + 0.22 * canal + 0.34 * gonad;
+        }
+        splat(r * cp, yy, r * sp, 0, 0, nr * cp, ny, nr * sp, alb, inside ? 0.25 : 0.5, inside ? 20 : 42, inside ? 4 : 1);
+      }
+      next += step;
+    }
+    acc += seg;
   }
 }
-function jelly(u, v) {
-  const k = Math.round((v - ROW_TOP) / ROW_DV);
-  if (k < 0 || k >= ROW_N) return -9;
-  if (RST[k] !== FRAME) { fillRow(k, ROW_TOP + k * ROW_DV); RST[k] = FRAME; }
-  let z = -9;
-  // the bell: twelve radial stripes run down round the dome; four milky gonads show through; the rim is thin and pale
-  const s = RBS[k], r = RBR[k];
-  if (s >= 0 && Math.abs(u) < r) {
-    const zb = Math.sqrt(r * r - u * u), phi = Math.atan2(zb, u);
-    const lap = s > 1 ? 0.07 * Math.pow(Math.abs(Math.cos(8 * phi)), 0.6) : 1;   // the scalloped rim hangs a little below
-    if (s <= 1 || (s - 1) * HB <= lap) {
-      const un = u / r, stripe = Math.pow(0.5 + 0.5 * Math.cos(12 * phi), 3) * sstep(0.1, 0.35, s);
-      const gonad = Math.exp(-((un / 0.5) ** 2) - ((s - 0.6) / 0.2) ** 2) * (0.6 + 0.4 * Math.abs(Math.cos(2 * phi)));
-      z = zb; ALB = 0.5 - 0.26 * stripe + 0.16 * gonad + 0.12 * sstep(0.85, 1.05, s); SPEC = 0.5; SPOW = 42; PART = 1;
+function rim(step) {                                                   // the flat band between outside and inside at the margin
+  const ro = PO[2 * PN], ri = PI_[2 * PN];
+  for (let r = ri; r <= ro; r += step * 0.7) {
+    const n = Math.max(6, Math.ceil(TAU * r / step));
+    for (let i = 0; i < n; i++) {
+      const phi = i * TAU / n, yy = -0.06 * Math.pow(Math.abs(Math.cos(8 * phi)), 0.6);
+      splat(r * Math.cos(phi), yy, r * Math.sin(phi), 0, 0, 0, -1, 0, 0.62, 0.2, 20, 5);
     }
   }
-  if (v < -0.2) return z;
-  for (let a = 0, o = k * NA * 4; a < NA; a++, o += 4) {
-    const w = RA[o + 2];
-    if (!w) continue;
-    const d = (u - RA[o]) / w;
-    if (d <= -1 || d >= 1) continue;
-    const zz = RA[o + 1] + w * Math.sqrt(1 - d * d);
-    if (zz > z) { z = zz; ALB = RA[o + 3] * (1 + 0.16 * Math.abs(d)); SPEC = 0.35; SPOW = 30; PART = 2; }
+}
+/* oral arms: four frilled curtains from the mouth, swinging gently round the axis, each a tube whose
+   edge ruffles round it and along it; the bell shades their top */
+function arms(step) {
+  const T = J.T;
+  for (let a = 0; a < NA; a++) {
+    const A = ARMS[a], ang = A.a + J.yaw, y0 = 0.28, n = Math.ceil(A.len / step);
+    for (let q = 0; q <= n; q++) {
+      const s = q / n, y = y0 - s * A.len, reach = 0.1 + 0.42 * Math.pow(s, 0.8);
+      const cx = Math.cos(ang) * reach + 0.18 * Math.pow(s, 1.2) * Math.sin((0.9 + 0.15 * a) * T - 4.2 * s + A.ph);
+      const cz = Math.sin(ang) * reach + 0.14 * s * Math.cos((0.7 + 0.1 * a) * T - 3.6 * s + A.ph);
+      const w = 0.05 * (1 - 0.4 * s) * (1 - sstep(0.9, 1, s)) + 0.01;
+      lagAt(0.55 * s);
+      const lu = LG[0], lv = LG[1], shade = 0.55 + 0.45 * sstep(0.0, 0.25, s);
+      const m = Math.max(6, Math.ceil(TAU * w * 1.9 / step));
+      for (let i = 0; i < m; i++) {
+        const psi = i * TAU / m, frill = Math.pow(Math.sin(3 * psi + 21 * s - 1.4 * T + a * 2.1), 2);
+        const rr = w * (1 + 0.9 * frill), cp = Math.cos(psi), sp = Math.sin(psi);
+        splat(cx + rr * cp, y, cz + rr * sp, lu, lv, cp, 0.15, sp, (0.5 + 0.2 * frill) * shade, 0.35, 30, 2);
+      }
+    }
   }
-  for (let t = 0, o = k * NT * 4; t < NT; t++, o += 4) {
-    const w = RT[o + 2];
-    if (!w || Math.abs(u - RT[o]) >= w || RT[o + 1] <= z) continue;
-    z = RT[o + 1]; ALB = RT[o + 3]; SPEC = 0.2; SPOW = 20; PART = 3;
+}
+/* tentacles: fine strands from the rim, a slow wave running down each, thinner than a cell */
+function tentacles(step) {
+  const T = J.T, rm = PO[2 * PN] * 0.97;
+  for (const P of TENT) {
+    const ca = Math.cos(P.a + J.yaw), sa = Math.sin(P.a + J.yaw), n = Math.ceil(P.len / step);
+    for (let q = 0; q <= n; q++) {
+      const s = q / n;
+      const x = ca * rm * (1 - 0.3 * s) + 0.26 * Math.pow(s, 1.3) * Math.sin(0.7 * T - 3.4 * s + P.ph) + 0.08 * s * s * Math.sin(1.3 * T - 6 * s + P.ph * 2);
+      const z = sa * rm * (1 - 0.3 * s) + 0.15 * s * Math.cos(0.6 * T - 3 * s + P.ph);
+      lagAt(0.9 * s);
+      splat(x, -0.04 - s * P.len, z, LG[0], LG[1], 0, 0, 1, (0.3 + 0.28 * (0.5 + 0.5 * sa)) * (1 - 0.6 * s), 0, 1, 3);
+    }
   }
-  return z;
 }
 
 /* ---------- motion: it pulses, rises on each squeeze and sinks slowly between; a tap squeezes hard ---------- */
@@ -187,15 +224,15 @@ function update(T, dt) {
   J.boost = Math.max(0, J.boost - dt / 3);
   J.ph = (J.ph + dt / (2.4 - 0.9 * J.boost)) % 1;
   J.cPrev = J.c; J.c = contraction(J.ph);
-  SQ = J.c * (1 + 0.6 * J.boost); HB = 0.92 + 0.07 * SQ;
+  SQ = J.c * (1 + 0.6 * J.boost); HB = 0.9 + 0.07 * SQ;
   const squeeze = Math.max(0, J.c - J.cPrev) / Math.max(dt, 1e-3);   // only the squeeze pushes
   J.vy += (-squeeze * J.R * (0.55 + 0.7 * J.boost) + J.R * 0.18 + (J.home - J.cy) * 0.6) * dt;
   J.vy *= Math.exp(-1.6 * dt);
   J.cy += J.vy * dt;
-  J.tilt = 0.13 * Math.sin(T * 0.17) + 0.05 * Math.sin(T * 0.41 + 1);
+  J.tilt = 0.06 * Math.sin(T * 0.17) + 0.025 * Math.sin(T * 0.41 + 1);   // upright; only a slight sway
   J.cx = W / 2 + W * 0.05 * Math.sin(T * 0.07);
   J.yaw = 0.3 * Math.sin(T * 0.13);                                 // a slow twist one way and back, never a spin
-  HIST.push({t: T, x: J.cx, y: J.cy, a: J.tilt});
+  HIST.push({t: T, x: J.cx, y: J.cy});
   while (HIST.length > 2 && HIST[1].t < T - LAGMAX - 0.1) HIST.shift();
   lagTable();
   for (const p of snow) {                                            // marine snow sinks; it slides past as the jelly rises
@@ -204,51 +241,39 @@ function update(T, dt) {
   }
 }
 
-/* ---------- grid ---------- */
-let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY, GB, GT;
-function alloc(n) {
-  GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
-  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n); GB = new Float32Array(n); GT = new Uint8Array(n);
-}
 function buildGrid(h) {
   NX = Math.ceil(W / h); NY = Math.ceil(H / h);
   const n = NX * NY;
   if (!GH || GH.length < n) alloc(n);
-  GK.fill(0, 0, n); GT.fill(0, 0, n);
-  FRAME++;
-  const R = J.R, c = Math.cos(J.tilt), s = Math.sin(J.tilt);
-  MINW = 0.55 * h / R;
-  const top = -1.25, bottom = 3.9, side = 1.45;                       // the jelly's box, in its own units
-  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
-  for (const [u, v] of [[-side, top], [side, top], [-side, bottom], [side, bottom]]) {
-    const X = J.cx + (u * c - v * s) * R, Y = J.cy + (u * s + v * c) * R;
-    x0 = Math.min(x0, X); x1 = Math.max(x1, X); y0 = Math.min(y0, Y); y1 = Math.max(y1, Y);
-  }
-  const I0 = Math.max(0, Math.floor(x0 / h)), I1 = Math.min(NX - 1, Math.ceil(x1 / h));
-  const J0 = Math.max(0, Math.floor(y0 / h)), J1 = Math.min(NY - 1, Math.ceil(y1 / h));
-  for (let Jj = J0; Jj <= J1; Jj++) for (let I = I0; I <= I1; I++) {
-    const dx = I * h + h / 2 - J.cx, dy = Jj * h + h / 2 - J.cy;
-    const u = (dx * c + dy * s) / R, v = (-dx * s + dy * c) / R;
-    const z = jelly(u, v);
-    if (z < -5) continue;
-    const o = Jj * NX + I;
-    GH[o] = z * R; GB[o] = v * R; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = PART; GT[o] = PART === 3 ? 1 : 0;
-  }
-  for (let Jj = J0; Jj <= J1; Jj++) for (let I = I0; I <= I1; I++) {
-    const o = Jj * NX + I, part = GK[o];
+  GK.fill(0, 0, n);
+  HH = h; RC = Math.cos(J.tilt); RS = Math.sin(J.tilt);
+  const step = 0.7 * h / J.R;                                        // points a little closer than a half cell
+  profile();
+  bellSurface(PO, false, step);
+  bellSurface(PI_, true, step);
+  rim(step);
+  arms(step);
+  tentacles(step * 0.8);
+  // light: wrapped diffuse (light scatters through the jelly), a wet highlight, a glowing silhouette;
+  // the underside lights up with the sun coming through the bell from above
+  for (let o = 0; o < n; o++) {
+    const part = GK[o];
     if (!part) continue;
-    const g = k => GK[k] === part ? GH[k] : GH[o];                    // one-sided at a part's outline
-    const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = Jj > 0 ? g(o - NX) : GH[o], hd = Jj < NY - 1 ? g(o + NX) : GH[o];
-    const gx = (hr - hl) / (2 * h), gy = (hd - hu) / (2 * h);
-    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
-    const ndl = nx * L.x + ny * L.y + nz * L.z;
-    const diff = Math.max(0, (ndl + 0.3) / 1.3);                      // wrapped: light scatters through the jelly
-    const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
-    const edge = (1 - nz) ** 2;
-    if (part === 1) GV[o] = GA[o] * (0.14 + 0.82 * diff) + sp + 0.42 * edge + 0.05;        // the thin rim glows
-    else if (part === 2) GV[o] = GA[o] * (0.14 + 0.85 * diff) + sp + 0.16 * edge;
-    else GV[o] = GA[o] * 0.75 + 0.03;
-    GX[o] = gx; GY[o] = gy;
+    const nx = GNX[o], ny = GNY[o], nz = GNZ[o];
+    const ndl = nx * LW.x + ny * LW.y + nz * LW.z, ndv = nx * VC.x + ny * VC.y + nz * VC.z;
+    const diff = Math.max(0, (ndl + 0.3) / 1.3);
+    const spec = Math.pow(Math.max(0, nx * HW.x + ny * HW.y + nz * HW.z), GP[o]) * GS[o];
+    const edge = (1 - Math.min(1, Math.abs(ndv))) ** 2;
+    let v;
+    if (part === 1) v = GA[o] * (0.12 + 0.8 * diff) + spec + 0.42 * edge + 0.04;
+    else if (part === 4) v = GA[o] * (0.25 + 0.95 * Math.max(0, -ndl)) + 0.3 * edge + 0.1;
+    else if (part === 5) v = GA[o] * 0.9;
+    else if (part === 2) v = GA[o] * (0.16 + 0.7 * diff) + spec + 0.25 * edge + 0.06;
+    else v = GA[o] * 0.75 + 0.03;
+    GV[o] = v;
+    // the normal on screen, for the glyphs that turn toward the light
+    const sx = nx * RC - (-(ny * CA + nz * SA)) * RS, sy = nx * RS + (-(ny * CA + nz * SA)) * RC, sz = Math.max(0.2, ndv);
+    GX[o] = -sx / sz; GY[o] = -sy / sz;
   }
 }
 
@@ -448,7 +473,7 @@ function layout() {
   cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * STYLES[styleIdx].k);
   const R0 = J.R;
   J.R = Math.min(H * 0.17, W * 0.26);
-  J.home = H * 0.07 + 1.1 * J.R;
+  J.home = H * 0.08 + (0.9 * CA + 0.1) * J.R;
   if (!R0 || Math.abs(R0 - J.R) > 1) { J.cy = J.home; J.vy = 0; }
   HIST.length = 0;
   snow = Array.from({length: Math.round(W * H / 9000)}, () => ({x: rnd(0, W), y: rnd(0, H), z: rnd(0.3, 1)}));
@@ -478,9 +503,10 @@ function render(T) {
       c = {v, gx, gy, ny: -gy / Math.hypot(gx, gy, 1), sub, bg: false};
     } else {
       // open water: drifting marine snow, a little more of it toward the light above
-      const fleck = flecks.has(j * cols + i);
-      if (!fleck && hash(i, j) > 0.012 * (1 - y0 / H)) continue;
-      const vv = fleck ? 0.16 : 0.1;
+      const fleck = flecks.has(j * cols + i), up = 1 - y0 / H;
+      const shaft = Math.exp(-(((x0 - J.cx - (J.cy - y0) * 0.12) / (W * 0.16)) ** 2)) * up * up;   // a faint shaft of light from above
+      if (!fleck && hash(i, j) > 0.012 * up + 0.05 * shaft) continue;
+      const vv = (fleck ? 0.16 : 0.1) + 0.08 * shaft;
       c = {v: vv, gx: 0, gy: 0, ny: 0, sub: [vv, vv, vv, vv], bg: true};
     }
     const t = clamp((c.v - LO) / (HI - LO));
@@ -507,7 +533,7 @@ function render(T) {
   if (st.id === 'contour' || st.id === 'engrave') {
     const val = new Float32Array(NX * NY), solid = new Uint8Array(NX * NY);
     for (let o = 0; o < NX * NY; o++) if (GK[o] && !GT[o]) { val[o] = clamp((GV[o] - LO) / (HI - LO)); solid[o] = 1; }
-    if (st.id === 'engrave') engraveLines(ctx, NX, NY, h, h / 2, h / 2, GH, GB, solid, val, Math.max(5, s * 1.1), s);
+    if (st.id === 'engrave') engraveLines(ctx, NX, NY, h, h / 2, h / 2, GZERO, GB, solid, val, Math.max(5, s * 1.1), s);   // lines of equal height: rings round the bell and the arms
     else contourLines(ctx, NX, NY, h, h / 2, h / 2, GH, solid, val, Math.max(1.6, J.R * 0.02), Math.max(0.8, s * 0.13));
   }
 }
