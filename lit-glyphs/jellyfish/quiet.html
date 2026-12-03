@@ -1,0 +1,641 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>水母 · 安静版</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@200;300;400&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静、留白、低声
+   IDEA: 一页纸上只浮着一只字符水母，须子跟着伞盖的一张一合和摇摆甩动
+   PICTURE: 正中的大水母；淡淡的方格纸，落在格子上的短横像海雪
+   COLOUR and TYPE: 冷白纸 + 带蓝的石板灰墨，只有五档；夜里是墨蓝底配月光灰蓝。细体无衬线大字，等宽小字
+   LAYOUT: 水母在正中，放大；右下一条小控件 */
+:root{color-scheme:light;--page:#f4f5f7;--ink:#2f3540;--muted:#8a919c;--faint:#a9afb8;--glass:rgba(236,239,243,.5);--glass-strong:rgba(246,247,249,.85);--border:rgba(70,84,104,.12);--hover:rgba(70,84,104,.07);--glow:rgba(214,221,232,.55);--shadow:0 10px 30px rgba(40,50,70,.06),0 2px 4px rgba(40,50,70,.035)}
+:root[data-theme=dark]{color-scheme:dark;--page:#0b0e15;--ink:#d9dfea;--muted:#8691a6;--faint:#6b768a;--glass:rgba(22,27,40,.55);--glass-strong:rgba(20,25,37,.9);--border:rgba(160,175,205,.13);--hover:rgba(160,175,205,.09);--glow:rgba(70,86,122,.16);--shadow:0 16px 50px rgba(0,3,10,.35)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--page);color:var(--ink);font:300 14px/1.5 "Inter Tight",-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;transition:background .45s,color .45s}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:pointer}
+.glass{background:var(--glass);border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.25);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.mono{font:500 9px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:1.2px;text-transform:lowercase}
+.foot{position:fixed;left:max(22px,env(safe-area-inset-left));right:max(22px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));display:flex;align-items:center;justify-content:flex-end;pointer-events:none}
+.dock{display:flex;align-items:center;gap:2px;padding:4px;border-radius:12px;pointer-events:auto}
+.dock button{display:flex;align-items:center;gap:8px;height:36px;min-width:44px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;transition:background .2s,color .2s}
+.dock button:hover{background:var(--hover);color:var(--ink)}
+.dock button:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+.dock .sep{width:1px;height:14px;background:var(--border);margin:0 2px}
+.dock svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="一页淡淡的方格纸上，一只用字符画成的水母一张一合地往上游，须子跟着伞盖摆动；点一下它会缩一下，往上窜"></canvas>
+<div class="foot">
+  <div class="dock glass">
+    <button id="sw" aria-label="切换字符风格"><span class="mono">style</span><span id="swn">方块阴影</span></button>
+    <span class="sep"></span>
+    <button id="th" aria-label="切换深浅色"><svg id="thi" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+  </div>
+</div>
+<script>
+{
+const STYLES = [
+  {id: 'block', name: '方块阴影', k: 1.05, n: 5},
+  {id: 'halftone', name: '半色调网点', k: 1.0, n: 5},
+  {id: 'contour', name: '等高线', k: 1.0, n: 5},
+  {id: 'mosaic', name: '马赛克瓷砖', k: 1.15, n: 5},
+  {id: 'braille', name: '盲文点阵', k: 1.15, n: 9},
+  {id: 'dots', name: '点数密度', k: 1.1, n: 6},
+  {id: 'sextant', name: '六分块', k: 1.2, n: 7},
+  {id: 'octant', name: '八分格', k: 1.25, n: 9},
+  {id: 'star', name: '放射', k: 1.3, n: 7},
+  {id: 'engrave', name: '随形线', k: 1.0, n: 5},
+];
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+const TAU = Math.PI * 2;
+
+let styleIdx = 0;
+try { const v = +localStorage.getItem('jelly-quiet-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}
+
+
+/* ======================================================================================
+   The jellyfish, seen from a little below. World space: x right, y up, z toward the viewer's
+   side; unit = the bell's radius at rest; the bell's margin is at y = 0 round the axis. The
+   camera sits below and looks up by ALPHA, so the bowl's rim shows as an ellipse and the inside
+   of the bowl (the subumbrella) shows through it.
+
+   Each surface is laid out as points (rings round the axis for the bell, rings round each oral
+   arm, a line for each tentacle), close enough that every half cell gets one. Each point is
+   projected; the nearest one in each half cell wins and keeps its normal, albedo and part
+   (1 bell outside, 4 bell inside, 5 rim, 2 oral arm, 3 tentacle). Light is worked out after.
+   ====================================================================================== */
+const ALPHA = 0.5, CA = Math.cos(ALPHA), SA = Math.sin(ALPHA);       // ~29° up
+const nrm3 = (x, y, z) => { const l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; };
+const VC = {x: 0, y: -SA, z: CA};                                    // toward the camera
+const LW = nrm3(-0.32, 1, 0.3);                                      // light from above, a little left and toward us
+const HW = nrm3(LW.x + VC.x, LW.y + VC.y, LW.z + VC.z);
+// the light on screen (y down, z toward us), for the glyphs that turn their lit side
+const L = (() => { const x = LW.x, y = -(LW.y * CA + LW.z * SA), z = LW.x * VC.x + LW.y * VC.y + LW.z * VC.z, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
+const J = {cx: 0, cy: 0, R: 100, tilt: 0, ph: 0, c: 0, cPrev: 0, boost: 0, vy: 0, home: 0, yaw: 0, T: 0};
+const NA = 4, NT = 12;
+// four arms 90° apart, turned 20° off the view so each has its own place across the screen (cos 20°, 110°, 200°, 290°)
+const ARMS = Array.from({length: NA}, (_, k) => ({a: k * Math.PI / 2 + 0.35, len: 2.0 + 0.3 * Math.sin(k * 1.9), ph: k * 1.7, tw: k * 1.3}));
+const TENT = Array.from({length: NT}, (_, j) => ({a: j * TAU / NT + 0.12 * Math.sin(j * 2.3), len: 2.5 + 0.8 * ((j * 0.618) % 1), ph: j * 1.7}));
+
+// contraction 0 (open) … 1 (closed): a quick squeeze, then a slow relax
+const contraction = ph => ph < 0.26 ? sstep(0, 0.26, ph) : 1 - sstep(0.26, 1, ph);
+
+/* the bell's outline: radius r and height y at s (0 the top … 1 the margin), outside and inside.
+   The squeeze comes from the margin: the rim pulls in and curls under, the dome rounds up a little,
+   the top hardly moves; relaxed, the rim flares slightly. The jelly is thick at the top and thin at
+   the rim, so the inside surface starts lower down. */
+let SQ = 0, HB = 0.9;
+function bellR(s) {
+  const base = Math.pow(Math.sin(Math.min(1, s) * Math.PI / 2), 0.62);
+  return base * (1 - 0.22 * SQ * sstep(0.15, 1, s)) * (1 - 0.1 * SQ * sstep(0.7, 1, s)) * (1 + 0.05 * (1 - J.c) * sstep(0.8, 1, s));
+}
+const PN = 400, PO = new Float32Array((PN + 1) * 2), PI_ = new Float32Array((PN + 1) * 2);   // (r, y) outside, inside
+function profile() {
+  for (let k = 0; k <= PN; k++) {
+    const s = k / PN, r = bellR(s);
+    PO[2 * k] = r; PO[2 * k + 1] = HB * (1 - s);
+    PI_[2 * k] = Math.max(0, r * 0.94 - 0.03 * s); PI_[2 * k + 1] = HB * 0.66 * Math.pow(1 - s, 1.15);
+  }
+}
+
+/* the strands trail: a point far down an arm or tentacle sits where the bell's frame put it a moment
+   ago (up to ~0.9 s at a tentacle tip), so a surge stretches them below and a sway sweeps them
+   sideways. LAG holds that older frame's offset from the present one, in screen units of R. */
+const HIST = [], LAGN = 32, LAGMAX = 1.0, LAGU = new Float32Array(LAGN + 1), LAGV = new Float32Array(LAGN + 1);
+const LAGA = new Float32Array(LAGN + 1), LAGC = new Float32Array(LAGN + 1);   // the sway then minus now; the squeeze then
+function lagTable() {
+  const c = Math.cos(J.tilt), s = Math.sin(J.tilt), R = J.R;
+  for (let k = 0; k <= LAGN; k++) {
+    const tt = J.T - LAGMAX * k / LAGN;
+    let p = HIST[HIST.length - 1];
+    for (let i = HIST.length - 1; i >= 0; i--) { p = HIST[i]; if (HIST[i].t <= tt) break; }
+    const dx = p.x - J.cx, dy = p.y - J.cy;
+    LAGU[k] = (dx * c + dy * s) / R; LAGV[k] = clamp((-dx * s + dy * c) / R, -0.15, 0.6);
+    LAGA[k] = p.a - J.tilt; LAGC[k] = p.c;
+  }
+}
+const LG = [0, 0, 0, 0];
+function lagAt(tau) {
+  const f = clamp(tau / LAGMAX) * LAGN, k = Math.min(LAGN - 1, Math.floor(f)), w = f - k;
+  LG[0] = LAGU[k] + (LAGU[k + 1] - LAGU[k]) * w; LG[1] = LAGV[k] + (LAGV[k + 1] - LAGV[k]) * w;
+  LG[2] = LAGA[k] + (LAGA[k + 1] - LAGA[k]) * w; LG[3] = LAGC[k] + (LAGC[k + 1] - LAGC[k]) * w;
+}
+
+/* ---------- the half-cell grid the points land in ---------- */
+let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY, GB, GT, GNX, GNY, GNZ, GZERO;
+function alloc(n) {
+  GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
+  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n); GB = new Float32Array(n); GT = new Uint8Array(n);
+  GNX = new Float32Array(n); GNY = new Float32Array(n); GNZ = new Float32Array(n); GZERO = new Float32Array(n);
+}
+let HH = 4, RC = 1, RS = 0;                                           // half-cell size; the sway's cos and sin
+// one point: world position, its lag offset (screen units of R), world normal, albedo, part
+function splat(x, y, z, lu, lv, nx, ny, nz, alb, sp, spw, part) {
+  const xl = x + lu, yl = -(y * CA + z * SA) + lv, R = J.R;
+  const X = J.cx + (xl * RC - yl * RS) * R, Y = J.cy + (xl * RS + yl * RC) * R;
+  const I = Math.floor(X / HH), Jj = Math.floor(Y / HH);
+  if (I < 0 || Jj < 0 || I >= NX || Jj >= NY) return;
+  const o = Jj * NX + I, d = (-y * SA + z * CA) * R;
+  if (GK[o] && d <= GH[o]) return;
+  GH[o] = d; GK[o] = part; GA[o] = alb; GS[o] = sp; GP[o] = spw; GNX[o] = nx; GNY[o] = ny; GNZ[o] = nz;
+  GB[o] = -y * R; GT[o] = part === 3 ? 1 : 0;
+}
+
+/* the bell, one surface (outside or inside): rings a fixed distance apart along the outline */
+function bellSurface(P, inside, step) {
+  let k = 0, acc = 0, next = 0;
+  for (k = 0; k < PN; k++) {
+    const r0 = P[2 * k], y0 = P[2 * k + 1], r1 = P[2 * k + 2], y1 = P[2 * k + 3];
+    const dr = r1 - r0, dy = y1 - y0, seg = Math.hypot(dr, dy);
+    while (next <= acc + seg) {
+      const f = seg ? (next - acc) / seg : 0, r = r0 + dr * f, y = y0 + dy * f, s = (k + f) / PN;
+      // the normal in the (r, y) plane: outward for the outside, toward the hollow for the inside
+      let nr = -dy / seg, ny = dr / seg;
+      if (inside) { nr = -nr; ny = -ny; }
+      const n = Math.max(6, Math.ceil(TAU * r / step)), off = (Math.round(next / step) & 1) * 0.5;
+      for (let i = 0; i < n; i++) {
+        const phi = (i + off) * TAU / n, cp = Math.cos(phi), sp = Math.sin(phi);
+        let yy = y;
+        if (s > 0.88) yy -= 0.06 * sstep(0.88, 1, s) * Math.pow(Math.abs(Math.cos(8 * phi)), 0.6);   // the scalloped rim hangs a little
+        let alb;
+        if (!inside) {
+          const stripe = Math.pow(0.5 + 0.5 * Math.cos(12 * phi), 3) * sstep(0.1, 0.35, s);
+          alb = 0.5 - 0.24 * stripe + 0.12 * sstep(0.85, 1.0, s);
+        } else {
+          // the underside: sixteen fine radial canals, four horseshoe gonads round the middle
+          const canal = Math.pow(0.5 + 0.5 * Math.cos(16 * phi), 14) * sstep(0.2, 0.5, s);
+          const gonad = Math.exp(-(((s - 0.32) / 0.11) ** 2)) * Math.pow(Math.abs(Math.sin(2 * phi)), 0.7);
+          alb = 0.42 + 0.22 * canal + 0.34 * gonad;
+        }
+        splat(r * cp, yy, r * sp, 0, 0, nr * cp, ny, nr * sp, alb, inside ? 0.25 : 0.5, inside ? 20 : 42, inside ? 4 : 1);
+      }
+      next += step;
+    }
+    acc += seg;
+  }
+}
+function rim(step) {                                                   // the flat band between outside and inside at the margin
+  const ro = PO[2 * PN], ri = PI_[2 * PN];
+  for (let r = ri; r <= ro; r += step * 0.7) {
+    const n = Math.max(6, Math.ceil(TAU * r / step));
+    for (let i = 0; i < n; i++) {
+      const phi = i * TAU / n, yy = -0.06 * Math.pow(Math.abs(Math.cos(8 * phi)), 0.6);
+      splat(r * Math.cos(phi), yy, r * Math.sin(phi), 0, 0, 0, -1, 0, 0.62, 0.2, 20, 5);
+    }
+  }
+}
+/* oral arms: four frilled ribbons from the mouth, spread apart and swinging gently. Each is flat — wide
+   one way, thin the other — and twists slowly along its length, so it shows broad where it faces us and
+   as a thin line where it turns edge-on; its wide edges ruffle. The bell shades their top. */
+function arms(step) {
+  const T = J.T;
+  for (let a = 0; a < NA; a++) {
+    const A = ARMS[a], ang = A.a + J.yaw, y0 = 0.28, n = Math.ceil(A.len / step);
+    for (let q = 0; q <= n; q++) {
+      const s = q / n, y = y0 - s * A.len, reach = 0.1 + 0.42 * Math.pow(s, 0.8);
+      const cx = Math.cos(ang) * reach + 0.16 * Math.pow(s, 1.2) * Math.sin((0.9 + 0.15 * a) * T - 4.2 * s + A.ph);
+      const cz = Math.sin(ang) * reach + 0.12 * s * Math.cos((0.7 + 0.1 * a) * T - 3.6 * s + A.ph);
+      const taper = (1 - 0.35 * s) * (1 - sstep(0.9, 1, s));
+      const ruff = 0.75 + 0.5 * Math.pow(Math.sin(19 * s - 1.4 * T + a * 2.1), 2);
+      const wa = 0.075 * taper * ruff + 0.008, wb = 0.012 * taper + 0.005;   // half-width across the ribbon, half-thickness
+      const th = ang + 0.6 + 4.5 * s + 0.4 * Math.sin(0.5 * T + A.tw);   // the ribbon's facing, twisting down its length
+      const e1x = Math.cos(th), e1z = Math.sin(th), e2x = -e1z, e2z = e1x;
+      lagAt(0.55 * s);
+      const lu = LG[0] - LG[2] * s * A.len * CA, lv = LG[1], shade = 0.55 + 0.45 * sstep(0.0, 0.25, s);
+      const m = Math.max(8, Math.ceil(TAU * wa * 1.2 / step));
+      for (let i = 0; i < m; i++) {
+        const psi = i * TAU / m, cp = Math.cos(psi), sp = Math.sin(psi);
+        const frill = Math.pow(Math.abs(cp), 6) * (0.5 + 0.5 * Math.sin(40 * s + 3 * psi - 2 * T));   // the ruffled edges
+        const u = wa * cp * (1 + 0.25 * frill), v = wb * sp;
+        let nx = wb * cp * e1x + wa * sp * e2x, nz = wb * cp * e1z + wa * sp * e2z;   // the ellipse's normal,
+        const l0 = Math.hypot(nx, nz); nx /= l0; nz /= l0;                // made unit first, then tipped up a little
+        const l = Math.hypot(nx, 0.12, nz);
+        splat(cx + u * e1x + v * e2x, y, cz + u * e1z + v * e2z, lu, lv, nx / l, 0.12 / l, nz / l, (0.5 + 0.22 * frill) * shade, 0.35, 30, 2);
+      }
+    }
+  }
+}
+/* tentacles: fine strands from the rim, a slow wave running down each, thinner than a cell */
+function tentacles(step) {
+  const T = J.T, rm = PO[2 * PN] * 0.97;
+  for (const P of TENT) {
+    const ca = Math.cos(P.a + J.yaw), sa = Math.sin(P.a + J.yaw), n = Math.ceil(P.len / step);
+    for (let q = 0; q <= n; q++) {
+      const s = q / n;
+      lagAt(0.9 * s);
+      // the rim's squeeze reaches each part late: open, the strands splay out; squeezed, they are drawn in.
+      // So every pulse sends a flick down them. The wave of their own is kept small.
+      const spread = 1 + s * (0.12 * (1 - LG[3]) - 0.28 * LG[3]);       // tips at most 1.12× the rim open, 0.72× squeezed
+      const x = ca * rm * spread + 0.12 * Math.pow(s, 1.3) * Math.sin(0.7 * T - 3.4 * s + P.ph) + 0.04 * s * s * Math.sin(1.3 * T - 6 * s + P.ph * 2);
+      const z = sa * rm * spread + 0.08 * s * Math.cos(0.6 * T - 3 * s + P.ph);
+      const drop = 0.04 + s * P.len;
+      // and they swing with the bell's rocking, the lower part following the sway of a moment ago
+      splat(x, -drop, z, LG[0] - LG[2] * drop * CA, LG[1], 0, 0, 1, (0.3 + 0.28 * (0.5 + 0.5 * sa)) * (1 - 0.6 * s), 0, 1, 3);
+    }
+  }
+}
+
+/* ---------- motion: it pulses, rises on each squeeze and sinks slowly between; a tap squeezes hard ---------- */
+let snow = [];
+function pulse() { J.boost = 1; if (J.ph > 0.3) J.ph = 0; }
+function update(T, dt) {
+  J.T = T;
+  J.boost = Math.max(0, J.boost - dt / 3);
+  J.ph = (J.ph + dt / (2.4 - 0.9 * J.boost)) % 1;
+  J.cPrev = J.c; J.c = contraction(J.ph);
+  SQ = J.c * (1 + 0.6 * J.boost); HB = 0.9 + 0.07 * SQ;
+  const squeeze = Math.max(0, J.c - J.cPrev) / Math.max(dt, 1e-3);   // only the squeeze pushes
+  J.vy += (-squeeze * J.R * (0.55 + 0.7 * J.boost) + J.R * 0.18 + (J.home - J.cy) * 0.6) * dt;
+  J.vy *= Math.exp(-1.6 * dt);
+  J.cy += J.vy * dt;
+  J.tilt = 0.09 * Math.sin(T * 0.23) + 0.035 * Math.sin(T * 0.53 + 1);   // upright, rocking gently
+  J.cx = (J.bx || W / 2) + W * 0.025 * Math.sin(T * 0.07);
+  J.yaw = 0.18 * Math.sin(T * 0.13);                                // a slow twist one way and back, never a spin
+  HIST.push({t: T, x: J.cx, y: J.cy, a: J.tilt, c: J.c});
+  while (HIST.length > 2 && HIST[1].t < T - LAGMAX - 0.1) HIST.shift();
+  lagTable();
+  for (const p of snow) {                                            // marine snow sinks; it slides past as the jelly rises
+    p.y += dt * J.R * (0.05 + 0.05 * p.z) - J.vy * dt * 0.3 * p.z;
+    if (p.y > H + 5) p.y = -5; if (p.y < -5) p.y = H + 5;
+  }
+}
+
+function buildGrid(h) {
+  NX = Math.ceil(W / h); NY = Math.ceil(H / h);
+  const n = NX * NY;
+  if (!GH || GH.length < n) alloc(n);
+  GK.fill(0, 0, n);
+  HH = h; RC = Math.cos(J.tilt); RS = Math.sin(J.tilt);
+  const step = 0.7 * h / J.R;                                        // points a little closer than a half cell
+  profile();
+  bellSurface(PO, false, step);
+  bellSurface(PI_, true, step);
+  rim(step);
+  arms(step);
+  tentacles(step * 0.8);
+  // light: wrapped diffuse (light scatters through the jelly), a wet highlight, a glowing silhouette;
+  // the underside lights up with the sun coming through the bell from above
+  for (let o = 0; o < n; o++) {
+    const part = GK[o];
+    if (!part) continue;
+    const nx = GNX[o], ny = GNY[o], nz = GNZ[o];
+    const ndl = nx * LW.x + ny * LW.y + nz * LW.z, ndv = nx * VC.x + ny * VC.y + nz * VC.z;
+    const diff = Math.max(0, (ndl + 0.3) / 1.3);
+    const spec = Math.pow(Math.max(0, nx * HW.x + ny * HW.y + nz * HW.z), GP[o]) * GS[o];
+    const edge = (1 - Math.min(1, Math.abs(ndv))) ** 2;
+    let v;
+    if (part === 1) v = GA[o] * (0.12 + 0.8 * diff) + 0.35 * spec + 0.36 * edge + 0.04;
+    else if (part === 4) v = GA[o] * (0.25 + 0.95 * Math.max(0, -ndl)) + 0.3 * edge + 0.1;
+    else if (part === 5) v = GA[o] * 0.9;
+    else if (part === 2) v = GA[o] * (0.16 + 0.7 * diff) + spec + 0.25 * edge + 0.06;
+    else v = GA[o] * 0.75 + 0.03;
+    GV[o] = v;
+    // the normal on screen, for the glyphs that turn toward the light
+    const sx = nx * RC - (-(ny * CA + nz * SA)) * RS, sy = nx * RS + (-(ny * CA + nz * SA)) * RC, sz = Math.max(0.2, ndv);
+    GX[o] = -sx / sz; GY[o] = -sy / sz;
+  }
+}
+
+/* ---------- glyphs: ten families with a real range of light and dark, drawn as shapes ----------
+   Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
+   so form and lighting read. (The old flat families, which could only switch a stroke or two on and
+   off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
+const NS = 32;
+const SLATE = Array.from({length: NS + 1}, (_, k) => `hsl(0,0%,${(27 + 73 * k / NS).toFixed(1)}%)`);
+const SLATE_HI = '#ffffff';
+// the quiet palette: SLATE is refilled from a faint tone (close to the page) to a strong one, per theme;
+// the picture only ever uses five of its steps
+let DARK = false, PAGE = '#f4f5f7', GRID = 'rgba(47,53,64,0.05)', SPECK = '#c9ced6';
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+function setPalette(dark) {
+  DARK = dark;
+  const [a, b] = dark ? ['#2a3142', '#c9d2e4'] : ['#d6dbe2', '#475163'];
+  const A = hex(a), B = hex(b);
+  for (let k = 0; k <= NS; k++) { const t = k / NS; SLATE[k] = `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; }
+  PAGE = dark ? '#0b0e15' : '#f4f5f7';
+  GRID = dark ? 'rgba(201,210,228,0.045)' : 'rgba(47,53,64,0.05)';
+  SPECK = dark ? '#3a4458' : '#c3c9d2';
+  PATS.delete(ctx);
+}
+const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
+const BRAILLE = [0, 5, 2, 7, 1, 4, 3, 6].map(i => [(i & 1) ? 0.68 : 0.32, 0.14 + 0.24 * (i >> 1)]);   // a spread-out fill order
+function dots(ctx, x, y, s, list, r) {
+  ctx.beginPath();
+  for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+  ctx.fill();
+}
+// ░ ▒ ▓ as 2×2-pixel tiles, one per shade and colour, made on first use (per canvas)
+const PATS = new WeakMap();
+function blockPattern(ctx, lv, ci) {
+  let m = PATS.get(ctx); if (!m) PATS.set(ctx, m = new Map());
+  const key = lv * 100 + ci;
+  let p = m.get(key);
+  if (!p) {
+    const t = document.createElement('canvas'); t.width = t.height = 2;
+    const g = t.getContext('2d'); g.fillStyle = ci < 0 ? SLATE_HI : SLATE[ci];
+    for (const [u, v] of lv === 1 ? [[0, 0]] : lv === 2 ? [[0, 0], [1, 1]] : [[0, 0], [1, 0], [0, 1]]) g.fillRect(u, v, 1, 1);
+    m.set(key, p = ctx.createPattern(t, 'repeat'));
+  }
+  return p;
+}
+// Which way a cell's lit side faces: the surface normal's tilt, plus a little of the light itself so a
+// flat patch still knows.
+function litDir(c) {
+  const gx = c.gx || 0, gy = c.gy || 0, l = Math.hypot(gx, gy, 1);
+  const dx = -gx / l * 3 + L.x * 0.55, dy = -gy / l * 3 + L.y * 0.55, m = Math.hypot(dx, dy) || 1;
+  return [dx / m, dy / m];
+}
+// 六分块 (2×3) and 八分格 (2×4): the cell's small blocks, filled lit side first
+function subFill(ctx, x, y, s, rows, n, dx, dy) {
+  const order = [];
+  for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++)
+    order.push([((q + 0.5) / 2 - 0.5) * dx + ((r + 0.5) / rows - 0.5) * dy + 1e-3 * (q + 2 * r), q, r]);
+  order.sort((a, b) => b[0] - a[0]);
+  const gw = s * 0.06, cw = s / 2, ch = s / rows;
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) { const [, q, r] = order[k]; ctx.rect(x + q * cw + gw / 2, y + r * ch + gw / 2, cw - gw, ch - gw); }
+  ctx.fill();
+}
+const RAYS = [0, 4, 6, 8, 10, 12];                                       // · + ✱ ✳ ✷ ✹
+// c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
+function draw(ctx, id, x, y, s, level, c) {
+  const t = c.ci < 0 ? 1 : (c.ci || 0) / NS;
+  if (id === 'block') {
+    // a tall bar, like a block glyph in a terminal cell: ░ ▒ ▓ fine dither, █ solid; outline cells ░
+    if (c.bg) { ctx.fillRect(x + s * 0.28, y + s * 0.5, s * 0.44, Math.max(0.8, s * 0.1)); return; }
+    const lv = c.edge ? 1 : level, bx = x + s * 0.14, by = y + s * 0.04, bw = s * 0.72, bh = s * 0.92;
+    if (lv >= 4) { ctx.fillRect(bx, by, bw, bh); return; }
+    const prev = ctx.fillStyle;
+    ctx.fillStyle = blockPattern(ctx, lv, c.ci);
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = prev;
+  } else if (id === 'halftone') {
+    // one round dot per cell, the brighter the bigger, like a screen print
+    const r = c.bg ? s * 0.07 : s * 0.5 * Math.sqrt(0.05 + 0.95 * (c.edge ? t * 0.5 : t));
+    ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, r, 0, 6.2832); ctx.fill();
+  } else if (id === 'contour') {
+    // the body is drawn afterwards as lines of equal height; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
+  } else if (id === 'mosaic') {
+    // glazed tiles with a grout line, six flat tones
+    if (c.bg) return;
+    const g = s * (c.edge ? 0.22 : 0.08);
+    if (!c.edge && c.ci >= 0) ctx.fillStyle = SLATE[Math.round(Math.round(t * 5) / 5 * NS)];
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x + g, y + g, s - 2 * g, s - 2 * g, s * 0.2); else ctx.rect(x + g, y + g, s - 2 * g, s - 2 * g);
+    ctx.fill();
+  } else if (id === 'braille') {
+    // a 2×4 braille cell, more of its eight dots where brighter
+    const n = c.bg ? 1 : c.edge ? 2 : Math.max(2, level), r = s * (c.bg ? 0.07 : 0.105);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+    ctx.fill();
+  } else if (id === 'sextant' || id === 'octant') {
+    // 2×3 or 2×4 small blocks, more of them where brighter, the lit side first
+    if (c.bg) { ctx.fillRect(x + s * 0.4, y + s * 0.4, s * 0.2, s * 0.2); return; }
+    const rows = id === 'sextant' ? 3 : 4, N = 2 * rows, tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const [dx, dy] = litDir(c);
+    subFill(ctx, x, y, s, rows, Math.max(1, Math.min(N, Math.floor(tt * N + bay))), dx, dy);
+  } else if (id === 'star') {
+    // a centre dot; more spokes, then heavier ones, where brighter
+    const cx = x + s / 2, cy = y + s / 2;
+    if (c.bg) { ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * 0.07), 0, 6.2832); ctx.fill(); return; }
+    const tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const n = RAYS[Math.max(0, Math.min(5, Math.floor(tt * 5.99 + bay - 0.5)))], r = s * 0.46;
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * (0.08 + 0.07 * tt)), 0, 6.2832); ctx.fill();
+    if (n) {
+      ctx.lineWidth = Math.max(0.6, s * (0.07 + 0.09 * tt)); ctx.lineCap = 'round'; ctx.beginPath();
+      for (let k = 0; k < n; k++) { const a = -Math.PI / 2 + k * 6.2832 / n; ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+      ctx.stroke();
+    }
+  } else if (id === 'engrave') {
+    // the body is drawn afterwards as lines; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
+  } else {
+    dots(ctx, x, y, s, DOTS[Math.min(5, level)], Math.max(0.9, s * 0.12));    // 点数密度 · : ∴ ∷ ⁙
+  }
+}
+// 等高线: lines of equal height by marching squares over a lattice of samples (nx × ny, spacing d,
+// first sample at ox, oy). hgt: heights in px; ins: 1 inside the body; val: shade 0..1. Outside
+// corners sit just below the lowest inside one, so the outermost line traces the outline.
+function contourLines(ctx, nx, ny, d, ox, oy, hgt, ins, val, D, lw) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), hv = [0, 0, 0, 0], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    let lo = Infinity, v = 0, m = 0;
+    for (const k of q) if (ins[k]) { lo = Math.min(lo, hgt[k]); v += val[k]; m++; }
+    if (!m) continue;
+    for (let k = 0; k < 4; k++) hv[k] = ins[q[k]] ? hgt[q[k]] : lo - D * 0.6;
+    const seg = buckets[Math.round(clamp(v / m) * NB)], x0 = ox + I * d, y0 = oy + J * d;
+    const mn = Math.min(...hv), mx = Math.max(...hv);
+    for (let k = Math.ceil(mn / D - 0.2); k * D + 0.2 * D <= mx; k++) {
+      const iso = k * D + 0.2 * D, pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = hv[e], b = hv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < iso) !== (b < iso)) { const f = (iso - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineWidth = lw; ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    ctx.strokeStyle = SLATE[Math.round(Math.max(0.3, b / NB) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
+}
+
+// 随形线: lines across the body that ride over its back, by marching squares over the height grid. The
+// field is the coordinate along the body (GB) plus a little of the height, so the lines move with the
+// body and bend where it rises; kept small, so a steep edge does not fold a line into a loop. Each line
+// swells with the light, like an engraver's. The outline is traced once, thin.
+function engraveLines(ctx, nx, ny, d, ox, oy, hgt, bxs, ins, val, D, s) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), outline = [], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1], fv = [0, 0, 0, 0];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    const m = ins[q[0]] + ins[q[1]] + ins[q[2]] + ins[q[3]];
+    if (!m) continue;
+    const x0 = ox + I * d, y0 = oy + J * d;
+    if (m < 4) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) { const e2 = (e + 1) & 3; if (ins[q[e]] !== ins[q[e2]]) pts.push(x0 + (cx[e] + cx[e2]) / 2 * d, y0 + (cy[e] + cy[e2]) / 2 * d); }
+      if (pts.length >= 4) outline.push(pts[0], pts[1], pts[2], pts[3]);
+      continue;
+    }
+    const v = (val[q[0]] + val[q[1]] + val[q[2]] + val[q[3]]) / 4, seg = buckets[Math.round(clamp(v) * NB)];
+    for (let k = 0; k < 4; k++) fv[k] = (bxs[q[k]] + 0.3 * hgt[q[k]]) / D;
+    const mn = Math.min(...fv), mx = Math.max(...fv);
+    for (let k = Math.ceil(mn); k <= mx; k++) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = fv[e], b = fv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < k) !== (b < k)) { const f = (k - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    const t = b / NB;
+    ctx.lineWidth = Math.max(0.6, D * (0.07 + 0.4 * t));
+    ctx.strokeStyle = SLATE[Math.round((0.35 + 0.65 * t) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
+  ctx.lineWidth = Math.max(0.6, s * 0.08); ctx.strokeStyle = SLATE[Math.round(NS * 0.3)];
+  ctx.beginPath();
+  for (let k = 0; k < outline.length; k += 4) { ctx.moveTo(outline[k], outline[k + 1]); ctx.lineTo(outline[k + 2], outline[k + 3]); }
+  ctx.stroke();
+}
+
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const LO = 0.06, HI = 0.72;
+let cell = 8;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * STYLES[styleIdx].k);
+  const R0 = J.R;
+  J.R = Math.min(H * 0.25, W * 0.34);
+  J.bx = W / 2;
+  J.home = H * 0.1 + (0.9 * CA + 0.1) * J.R;
+  if (!R0 || Math.abs(R0 - J.R) > 1) { J.cy = J.home; J.vy = 0; }
+  HIST.length = 0;
+  snow = Array.from({length: Math.round(W * H / 9000)}, () => ({x: rnd(0, W), y: rnd(0, H), z: rnd(0.3, 1)}));
+}
+
+function render(T) {
+  const st = STYLES[styleIdx], s = cell, h = s / 2;
+  buildGrid(h);
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  ctx.fillStyle = PAGE; ctx.fillRect(0, 0, W, H);
+  {                                                                   // the faint grid, one square per cell
+    const lw = 1 / dpr; ctx.fillStyle = GRID;
+    for (let i = 1; i < cols; i++) ctx.fillRect(Math.round(i * s * dpr) / dpr, 0, lw, H);
+    for (let j = 1; j < rows; j++) ctx.fillRect(0, Math.round(j * s * dpr) / dpr, W, lw);
+  }
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const flecks = new Set();
+  for (const p of snow) flecks.add(Math.floor(p.y / s) * cols + Math.floor(p.x / s));
+  const sub = [0, 0, 0, 0], bars = st.id === 'block' ? new Map() : null;
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s;
+    let n = 0, v = 0, gx = 0, gy = 0, thin = 0;
+    for (let k = 0; k < 4; k++) {
+      const I = 2 * i + (k & 1), Jj = 2 * j + (k >> 1);
+      if (I >= NX || Jj >= NY) { sub[k] = 0; continue; }
+      const o = Jj * NX + I;
+      if (GK[o]) { n++; v += GV[o]; gx += GX[o]; gy += GY[o]; sub[k] = GV[o]; thin |= GT[o]; } else sub[k] = 0;
+    }
+    let c;
+    if (n >= 2 || (n && thin)) {
+      v /= n; gx /= n; gy /= n;
+      c = {v, gx, gy, ny: -gy / Math.hypot(gx, gy, 1), sub, bg: false};
+    } else {
+      // open water: drifting marine snow, a little more of it toward the light above
+      // open water: a few short dashes on the grid, like marine snow on paper
+      const fleck = flecks.has(j * cols + i);
+      if (!fleck && hash(i, j) > 0.006) continue;
+      ctx.fillStyle = SPECK; ctx.fillRect(x0 + s * 0.25, y0 + s * 0.48, s * 0.5, Math.max(1 / dpr, s * 0.08));
+      continue;
+    }
+    const t = Math.pow(clamp((c.v - LO) / (HI - LO)), 0.85);
+    const level = c.bg ? 1 : Math.max(1, Math.min(st.n - 1, Math.floor(t * (st.n - 1) + BAYER[(j & 3) * 4 + (i & 3)])));
+    c.edge = !c.bg && (n < 4 || thin); c.bay = BAYER[(j & 3) * 4 + (i & 3)];
+    c.ci = Math.round(Math.round(t * 4) / 4 * NS);                    // five tones, and no white highlight
+    ctx.fillStyle = ctx.strokeStyle = c.ci < 0 ? SLATE_HI : SLATE[c.ci];
+    if ((st.id === 'contour' || st.id === 'engrave') && !c.bg && !thin) continue;   // drawn as lines below
+    if (bars && !c.bg) {                                                // 方块阴影: one bar, filled later with its batch
+      const lv = c.edge ? 1 : Math.min(4, level), key = lv * 100 + c.ci + 1;
+      let list = bars.get(key); if (!list) bars.set(key, list = []);
+      list.push(x0 + s * 0.14, y0 + s * 0.04);
+      continue;
+    }
+    draw(ctx, st.id === 'contour' || st.id === 'engrave' ? 'dots' : st.id, x0, y0, s, c.bg ? 1 : Math.max(1, level), c);
+  }
+  if (bars) for (const [key, list] of bars) {
+    const lv = Math.floor(key / 100), ci = key % 100 - 1, bw = s * 0.72, bh = s * 0.92;
+    ctx.fillStyle = lv >= 4 ? (ci < 0 ? SLATE_HI : SLATE[ci]) : blockPattern(ctx, lv, ci);
+    ctx.beginPath();
+    for (let k = 0; k < list.length; k += 2) ctx.rect(list[k], list[k + 1], bw, bh);
+    ctx.fill();
+  }
+  if (st.id === 'contour' || st.id === 'engrave') {
+    const val = new Float32Array(NX * NY), solid = new Uint8Array(NX * NY);
+    for (let o = 0; o < NX * NY; o++) if (GK[o] && !GT[o]) { val[o] = Math.round(Math.pow(clamp((GV[o] - LO) / (HI - LO)), 0.85) * 4) / 4; solid[o] = 1; }
+    if (st.id === 'engrave') engraveLines(ctx, NX, NY, h, h / 2, h / 2, GZERO, GB, solid, val, Math.max(5, s * 1.1), s);   // lines of equal height: rings round the bell and the arms
+    else contourLines(ctx, NX, NY, h, h / 2, h / 2, GH, solid, val, Math.max(1.6, J.R * 0.02), Math.max(0.8, s * 0.13));
+  }
+}
+
+let last = 0, prevT = 0;
+const t0 = performance.now();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => (performance.now() - t0) / 1000;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - last < 1000 / 30) return;
+  last = ms;
+  const T = now(), dt = Math.min(0.05, T - prevT); prevT = T;
+  if (still) { if (J.boost > 0) { update(T, dt); } render(T); return; }
+  update(T, dt);
+  render(T);
+}
+
+/* ---------- interaction ---------- */
+cv.addEventListener('click', pulse);
+const sw = document.getElementById('sw');
+function setStyle(i) {
+  styleIdx = i; document.getElementById('swn').textContent = STYLES[i].name;
+  try { localStorage.setItem('jelly-quiet-style', String(i)); } catch (e) {}
+  layout();
+}
+sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
+addEventListener('keydown', e => {
+  const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
+  if (e.key === '0') setStyle(9);
+  if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement !== sw) { e.preventDefault(); pulse(); } }
+});
+addEventListener('resize', layout);
+const th = document.getElementById('th'), thi = document.getElementById('thi');
+const MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  thi.innerHTML = dark ? SUN : MOON;
+  setPalette(dark);
+  try { localStorage.setItem('jelly-quiet-theme', dark ? 'dark' : 'light'); } catch (e) {}
+}
+th.addEventListener('click', () => setTheme(!DARK));
+let startDark = false;
+try { startDark = localStorage.getItem('jelly-quiet-theme') === 'dark'; } catch (e) {}
+setTheme(startDark);
+setStyle(styleIdx);
+if (still) { J.ph = 0.6; update(4, 0.03); }                       // a still picture: half open, settled
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
