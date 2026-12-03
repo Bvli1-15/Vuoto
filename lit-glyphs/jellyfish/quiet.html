@@ -626,11 +626,11 @@ function setTheme(dark) {
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   thi.innerHTML = dark ? SUN : MOON;
   setPalette(dark);
-  try { localStorage.setItem('jelly-quiet-theme', dark ? 'dark' : 'light'); } catch (e) {}
+  try { localStorage.setItem('lit-quiet-theme', dark ? 'dark' : 'light'); } catch (e) {}
 }
 th.addEventListener('click', () => setTheme(!DARK));
 let startDark = false;
-try { startDark = localStorage.getItem('jelly-quiet-theme') === 'dark'; } catch (e) {}
+try { startDark = localStorage.getItem('lit-quiet-theme') === 'dark'; } catch (e) {}
 setTheme(startDark);
 setStyle(styleIdx);
 if (still) { J.ph = 0.6; update(4, 0.03); }                       // a still picture: half open, settled

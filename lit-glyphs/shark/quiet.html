@@ -1,0 +1,597 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>锤头鲨 · 安静版</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静、留白、低声
+   IDEA: 一页纸上只有一条从正上方看的字符锤头鲨，左右摆着锤形的头巡游
+   PICTURE: 正中一只放大的字符动物；淡淡的方格纸，落在格子上的短横像海雪
+   COLOUR and TYPE: 冷白纸 + 带蓝的石板灰墨，只有五档；夜里是墨蓝底配月光灰蓝。控件用细体无衬线和等宽小字
+   LAYOUT: 只有动物；右下一条小控件切换字符风格和深浅色 */
+:root{color-scheme:light;--page:#f4f5f7;--ink:#2f3540;--muted:#8a919c;--glass:rgba(236,239,243,.5);--border:rgba(70,84,104,.12);--hover:rgba(70,84,104,.07);--shadow:0 10px 30px rgba(40,50,70,.06),0 2px 4px rgba(40,50,70,.035)}
+:root[data-theme=dark]{color-scheme:dark;--page:#0b0e15;--ink:#d9dfea;--muted:#8691a6;--glass:rgba(22,27,40,.55);--border:rgba(160,175,205,.13);--hover:rgba(160,175,205,.09);--shadow:0 16px 50px rgba(0,3,10,.35)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--page);color:var(--ink);font:300 14px/1.5 "Inter Tight",-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;transition:background .45s,color .45s}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:pointer}
+.glass{background:var(--glass);border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.25);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.mono{font:500 9px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:1.2px;text-transform:lowercase}
+.dock{position:fixed;right:max(22px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:2px;padding:4px;border-radius:12px}
+.dock button{display:flex;align-items:center;gap:8px;height:36px;min-width:44px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;transition:background .2s,color .2s}
+.dock button:hover{background:var(--hover);color:var(--ink)}
+.dock button:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+.dock .sep{width:1px;height:14px;background:var(--border);margin:0 2px}
+.dock svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="一页淡淡的方格纸上，从正上方看一条用字符画成的锤头鲨在游；点一下它会急转冲向你点的方向"></canvas>
+<div class="dock glass">
+  <button id="sw" aria-label="切换字符风格"><span class="mono">style</span><span id="swn">方块阴影</span></button>
+  <span class="sep"></span>
+  <button id="th" aria-label="切换深浅色"><svg id="thi" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+</div>
+<script>
+{
+const STYLES = [
+  {id: 'block', name: '方块阴影', k: 1.05, n: 5},
+  {id: 'halftone', name: '半色调网点', k: 1.0, n: 5},
+  {id: 'contour', name: '等高线', k: 1.0, n: 5},
+  {id: 'mosaic', name: '马赛克瓷砖', k: 1.15, n: 5},
+  {id: 'braille', name: '盲文点阵', k: 1.15, n: 9},
+  {id: 'dots', name: '点数密度', k: 1.1, n: 6},
+  {id: 'sextant', name: '六分块', k: 1.2, n: 7},
+  {id: 'octant', name: '八分格', k: 1.25, n: 9},
+  {id: 'star', name: '放射', k: 1.3, n: 7},
+  {id: 'engrave', name: '随形线', k: 1.0, n: 5},
+];
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const lerp = (a, b, t) => a + (b - a) * t;
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+let styleIdx = 0;
+try { const v = +localStorage.getItem('shark-quiet-style'); if (v >= 0 && v < STYLES.length) styleIdx = v; } catch (e) {}   // 2: the new style list
+
+/* sunlight through the surface, from above and a little to the upper left (screen space, y down) */
+const L = (() => { const x = -0.38, y = -0.46, z = 0.8, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+const HV = (() => { const x = L.x, y = L.y, z = L.z + 1, l = Math.hypot(x, y, z); return {x: x / l, y: y / l, z: z / l}; })();
+
+/* ---------- the hammerhead from above. Shark space: x forward (hammer +), y across, z up toward us, unit = length ---------- */
+const W_ = {cx: 0, cy: 0, Lw: 300, th: 0, th0: 0, bend: 0, ph: 0, amp: 0.035, boost: 0, turnTo: 0, turnOff: 0, rollA: 0, cr: 1, sr: 0};
+let ALB = 0.38, SPEC = 0.2, SPOW = 20;
+const WK = [[-0.32, 0.012], [-0.25, 0.02], [-0.15, 0.036], [-0.02, 0.058], [0.1, 0.066], [0.22, 0.058], [0.32, 0.042], [0.38, 0.032], [0.42, 0.02], [0.44, 0.0]];
+function spline(K, x) {
+  let i = 0; while (i < K.length - 2 && x > K[i + 1][0]) i++;
+  const p0 = K[Math.max(0, i - 1)], p1 = K[i], p2 = K[i + 1], p3 = K[Math.min(K.length - 1, i + 2)];
+  const t = clamp((x - p1[0]) / (p2[0] - p1[0])), t2 = t * t, t3 = t2 * t;
+  return 0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3);
+}
+const halfW = x => Math.max(0, spline(WK, x));
+/* swimming wave: small at the hammer (it sweeps its head), growing toward the tail, running backward */
+const wave = x => W_.amp * (0.3 + 0.7 * Math.pow(clamp((0.42 - x) / 0.97), 1.6)) * Math.sin(W_.ph + 6.2 * x) + trailOff(x);
+/* Follow the leader: the shark stays near the middle of the screen while the water goes by, so its
+   recent headings, swum at its pace, give the path its body has come along. Each part behind the
+   middle lies on that path at its own distance back; the head end stays stiff, as a hammerhead's does.
+   OFF[k] is how far that point sits to the side of the straight body line, in body lengths. */
+const HIST = [], OFF = new Float32Array(49), OFF_X0 = 0.47, OFF_DX = 1.06 / 48;
+function trailOff(x) {
+  const f = clamp((OFF_X0 - x) / OFF_DX, 0, 48), k = Math.min(47, Math.floor(f));
+  return OFF[k] + (OFF[k + 1] - OFF[k]) * (f - k);
+}
+function followTrail(dt) {
+  HIST.unshift({th: W_.th, d: 0.24 * (1 + 1.6 * W_.boost) * dt});
+  const c = Math.cos(W_.th), s = Math.sin(W_.th), pts = [[0, 0, 0]];
+  let d = 0, x = 0, y = 0;
+  for (let i = 0; i < HIST.length; i++) {
+    const h = HIST[i]; x -= Math.cos(h.th) * h.d; y -= Math.sin(h.th) * h.d; d += h.d; pts.push([d, x, y]);
+    if (d > 0.7) { HIST.length = i + 1; break; }
+  }
+  let j = 0;
+  for (let k = 0; k <= 48; k++) {
+    const bx = OFF_X0 - k * OFF_DX;
+    if (bx >= 0) { OFF[k] = 0; continue; }
+    const a = -bx;
+    while (j < pts.length - 2 && pts[j + 1][0] < a) j++;
+    let px, py;
+    const p = pts[j], q = pts[j + 1];
+    if (q && q[0] >= a && q[0] > p[0]) { const f = (a - p[0]) / (q[0] - p[0]); px = p[1] + (q[1] - p[1]) * f; py = p[2] + (q[2] - p[2]) * f; }
+    else { const e = pts[pts.length - 1]; px = e[1] - c * (a - e[0]); py = e[2] - s * (a - e[0]); }   // past the remembered path: straight on back
+    OFF[k] = clamp(px * -s + py * c, -0.16, 0.16);
+  }
+}
+function shark(x, y) {
+  let z = -9;
+  const yc = y - wave(x);
+  const slope = (wave(x + 0.01) - wave(x - 0.01)) / 0.02;   // the body rolls a little into each bend
+  // body
+  if (x > -0.33 && x < 0.44) {
+    const w = halfW(x), v = yc / Math.max(1e-4, w);
+    if (Math.abs(v) < 1) {
+      z = 0.85 * w * Math.sqrt(1 - v * v) + 0.25 * slope * yc;
+      ALB = 0.36 + 0.08 * Math.abs(v) ** 3; SPEC = 0.25; SPOW = 26;          // flanks a shade lighter: countershading
+      for (let k = 0; k < 5; k++) {                                           // gill slits along the flanks
+        const gx = 0.3 - k * 0.016;
+        if (Math.abs(x - gx) < 0.0035 && Math.abs(v) > 0.72) ALB = 0.18;
+      }
+      // tall first dorsal fin, seen edge-on from above: a narrow blade, lit on one side
+      if (x > -0.03 && x < 0.13) {
+        const u = (x + 0.03) / 0.16, hgt = 0.04 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.25)), 0.8);
+        z += hgt * Math.exp(-((yc / (0.012 + 0.012 * u)) ** 2));
+      }
+      if (x > -0.23 && x < -0.17) z += 0.012 * Math.sin(Math.PI * (x + 0.23) / 0.06) * Math.exp(-((yc / 0.01) ** 2));    // second dorsal
+    }
+  }
+  // the hammer: a flat blade across the head, scalloped front edge, eyes at the tips
+  {
+    const hx = x - 0.0, sy = Math.abs(yc);
+    if (sy < 0.135) {
+      const q = sy / 0.135;
+      const front = 0.465 - 0.022 * q * q - 0.003 * Math.abs(Math.sin(sy * 70)) - 0.006 * Math.exp(-((yc / 0.012) ** 2));
+      const chord = 0.042 + 0.045 * Math.exp(-((sy / 0.04) ** 2));
+      const tipR = q > 0.93 ? Math.sqrt(Math.max(0, 1 - ((q - 0.93) / 0.07) ** 2)) : 1;   // rounded tips
+      const back = front - chord * tipR;
+      if (hx <= front && hx >= back + (1 - tipR) * chord * 0.5) {
+        const t = (hx - back) / Math.max(1e-4, front - back);
+        const zh = 0.022 * Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2)) * (0.6 + 0.4 * (1 - q)) + 0.006 + 0.25 * slope * yc;
+        if (zh > z) { z = zh; ALB = 0.38; SPEC = 0.25; SPOW = 26; }
+        if (Math.hypot(sy - 0.126, hx - (front - chord * 0.45)) < 0.0085) { z += 0.004; ALB = 0.06; SPEC = 0.7; SPOW = 40; }   // eyes
+      }
+    }
+  }
+  // fins: falcate pectorals swept back, small pelvics; flat blades that tilt with the beat
+  for (const sg of [-1, 1]) {
+    for (const [rx, rw, len, ang, wid] of [[0.2, 0.05, 0.155, 1.0, 0.05], [-0.12, 0.026, 0.05, 1.05, 0.024]]) {
+      const ry = sg * rw + wave(rx), a = sg * (Math.PI / 2 + ang);
+      const ca = Math.cos(a), sa = Math.sin(a), dx = x - rx, dy = y - ry;
+      const u = (dx * ca + dy * sa) / len, q = (-dx * sa + dy * ca) / len;
+      if (u <= 0 || u >= 1) continue;
+      const lead = -sg * q;
+      const wf = wid / len * 2 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 0.9 + 0.12)), 0.8) * (1 - 0.7 * u);
+      const curve = 0.12 * u * u;                                             // falcate: the tip curls back
+      if (lead > wf * 0.5 - curve || lead < -wf * 0.5 - curve) continue;
+      const tilt = Math.tan(0.25 * Math.sin(W_.ph + 1));
+      const zf = 0.018 - 0.01 * u + tilt * lead * len + 0.25 * slope * (y - wave(x));
+      if (zf > z) { z = zf; ALB = 0.36 + 0.04 * u; SPEC = 0.22; SPOW = 22; }
+    }
+  }
+  // tail: the tall upper lobe of the caudal fin, seen from above as a narrow blade swinging with the wave
+  if (x <= -0.3 && x > -0.56) {
+    const u = (-0.3 - x) / 0.26, hw = 0.012 + 0.008 * Math.sin(Math.PI * Math.min(1, u * 1.6)) - 0.011 * u;   // flows on from the tail stock
+    if (Math.abs(yc) < hw) {
+      const zt = 0.03 * (1 - 0.5 * u) * Math.sqrt(1 - (yc / hw) ** 2) + 0.25 * slope * yc;
+      if (zt > z) { z = zt; ALB = 0.34; SPEC = 0.22; SPOW = 22; }
+    }
+    const lu = (-0.33 - x) / 0.1, ly = yc - 0.012 - 0.03 * lu;            // the short lower lobe, splayed a little
+    if (lu > 0 && lu < 1 && Math.abs(ly) < 0.012 * (1 - lu) + 0.002) {
+      const zl = 0.012 * (1 - lu) + 0.25 * slope * yc;
+      if (zl > z) { z = zl; ALB = 0.32; SPEC = 0.2; SPOW = 20; }
+    }
+  }
+  return z;
+}
+
+/* ---------- marine snow; a tap makes the shark dart round toward it ---------- */
+let snow = [];
+function swim(e) {
+  W_.boost = 1;
+  if (e && e.clientX != null) {
+    const want = Math.atan2(e.clientY - W_.cy, e.clientX - W_.cx);
+    W_.turnTo = clamp(Math.atan2(Math.sin(want - W_.th), Math.cos(want - W_.th)), -1.6, 1.6);
+  }
+}
+
+/* ---------- grid ---------- */
+let W = 0, H = 0, dpr = 1, NX = 0, NY = 0, GH, GA, GS, GP, GK, GV, GX, GY, GB;
+function alloc(n) {
+  GH = new Float32Array(n); GA = new Float32Array(n); GS = new Float32Array(n); GP = new Float32Array(n); GK = new Uint8Array(n);
+  GV = new Float32Array(n); GX = new Float32Array(n); GY = new Float32Array(n); GB = new Float32Array(n);
+}
+function buildGrid(h, T) {
+  NX = Math.ceil(W / h); NY = Math.ceil(H / h);
+  const n = NX * NY;
+  if (!GH || GH.length < n) alloc(n);
+  GK.fill(0, 0, n);
+  const Lw = W_.Lw, c = Math.cos(W_.th), s = Math.sin(W_.th), R = Lw * 0.6;
+  const I0 = Math.max(0, Math.floor((W_.cx - R) / h)), I1 = Math.min(NX - 1, Math.ceil((W_.cx + R) / h));
+  const J0 = Math.max(0, Math.floor((W_.cy - R) / h)), J1 = Math.min(NY - 1, Math.ceil((W_.cy + R) / h));
+  for (let J = J0; J <= J1; J++) for (let I = I0; I <= I1; I++) {
+    const dx = I * h + h / 2 - W_.cx, dy = J * h + h / 2 - W_.cy;
+    const bx = (dx * c + dy * s) / Lw, by = (-dx * s + dy * c) / Lw;
+      let z;
+      if (Math.abs(W_.sr) > 0.02) {
+        // Roll: a body point at side Y and height z shows at y = Y·cosφ + z·sinφ. One correction step finds
+        // the Y under this point; the height toward us is −Y·sinφ + z·cosφ, so the side turned to the
+        // light brightens and the fins lift on one side and dip on the other.
+        let Y = by / W_.cr;
+        z = shark(bx, Y);
+        if (z > -5) {
+          if (Math.abs(W_.sr) > 0.1) {
+            const a0 = ALB, s0 = SPEC, p0 = SPOW, Y1 = (by - z * W_.sr) / W_.cr, z1 = shark(bx, Y1);
+            if (z1 > -5) { Y = Y1; z = z1; } else { ALB = a0; SPEC = s0; SPOW = p0; }
+          }
+          z = z * W_.cr - Y * W_.sr * 0.75;
+        }
+      } else z = shark(bx, by);
+    if (z < -5) continue;
+    const o = J * NX + I;
+    GH[o] = z * Lw; GB[o] = bx * Lw; GA[o] = ALB; GS[o] = SPEC; GP[o] = SPOW; GK[o] = 1;
+  }
+  for (let J = 0; J < NY; J++) for (let I = 0; I < NX; I++) {
+    const o = J * NX + I;
+    if (!GK[o]) continue;
+    const g = k => GK[k] ? GH[k] : GH[o];                     // one-sided at the silhouette
+    const hl = I > 0 ? g(o - 1) : GH[o], hr = I < NX - 1 ? g(o + 1) : GH[o], hu = J > 0 ? g(o - NX) : GH[o], hd = J < NY - 1 ? g(o + NX) : GH[o];
+    const gx = (hr - hl) / (2 * h) * 1.3, gy = (hd - hu) / (2 * h) * 1.3;
+    let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+    const diff = Math.max(0, (nx * L.x + ny * L.y + nz * L.z + 0.2) / 1.2);
+    const sp = Math.pow(Math.max(0, nx * HV.x + ny * HV.y + nz * HV.z), GP[o]) * GS[o];
+    // sunlight through the moving surface: a drifting net of caustics across the back
+    const X = I * h, Y = J * h;
+    const ca = caustic(X, Y, T);
+    const rim = 0.18 * (1 - nz) ** 2;
+    GV[o] = GA[o] * (0.18 + 0.8 * diff * (0.75 + 0.6 * ca)) + 0.35 * sp + rim;   // the wet glint softened to a sheen
+    GX[o] = gx; GY[o] = gy;
+  }
+}
+function caustic(X, Y, T) {
+  const a = Math.sin(X * 0.035 + T * 0.8 + Math.sin(Y * 0.027 + T * 0.45) * 2.2);
+  const b = Math.sin(Y * 0.04 - T * 0.6 + Math.sin(X * 0.022 - T * 0.3) * 2.2);
+  return Math.pow(Math.max(0, 1 - Math.abs(a + b) * 0.8), 3);   // bright where the two wave sets cancel: thin bright lines
+}
+
+/* ---------- glyphs: ten families with a real range of light and dark, drawn as shapes ----------
+   Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
+   so form and lighting read. (The old flat families, which could only switch a stroke or two on and
+   off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
+const NS = 32;
+const SLATE = Array.from({length: NS + 1}, (_, k) => `hsl(0,0%,${(27 + 73 * k / NS).toFixed(1)}%)`);
+const SLATE_HI = '#ffffff';
+// the quiet palette: SLATE is refilled from a faint tone (close to the page) to a strong one, per theme;
+// the picture only ever uses five of its steps
+let DARK = false, PAGE = '#f4f5f7', GRID = 'rgba(47,53,64,0.05)', SPECK = '#c3c9d2';
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+function setPalette(dark) {
+  DARK = dark;
+  const [a, b] = dark ? ['#2a3142', '#c9d2e4'] : ['#d6dbe2', '#475163'];
+  const A = hex(a), B = hex(b);
+  for (let k = 0; k <= NS; k++) { const t = k / NS; SLATE[k] = `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; }
+  PAGE = dark ? '#0b0e15' : '#f4f5f7';
+  GRID = dark ? 'rgba(201,210,228,0.045)' : 'rgba(47,53,64,0.05)';
+  SPECK = dark ? '#3a4458' : '#c3c9d2';
+  PATS.delete(ctx);
+}
+const tone = t => Math.round((0.2 + 0.8 * Math.round(Math.pow(t, 0.7) * 4) / 4) * NS);   // five tones from a visible faintest; no white highlight
+function paper(ctx, W, H, s, dpr) {                                  // the page and its faint grid, one square per cell
+  ctx.fillStyle = PAGE; ctx.fillRect(0, 0, W, H);
+  const lw = 1 / dpr, cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  ctx.fillStyle = GRID;
+  for (let i = 1; i < cols; i++) ctx.fillRect(Math.round(i * s * dpr) / dpr, 0, lw, H);
+  for (let j = 1; j < rows; j++) ctx.fillRect(0, Math.round(j * s * dpr) / dpr, W, lw);
+}
+function speck(ctx, x0, y0, s, dpr) { ctx.fillStyle = SPECK; ctx.fillRect(x0 + s * 0.25, y0 + s * 0.48, s * 0.5, Math.max(1 / dpr, s * 0.08)); }
+const DOTS = [[], [[.5, .5]], [[.5, .28], [.5, .72]], [[.5, .27], [.27, .73], [.73, .73]],
+  [[.3, .3], [.7, .3], [.3, .7], [.7, .7]], [[.27, .27], [.73, .27], [.5, .5], [.27, .73], [.73, .73]]];
+const BRAILLE = [0, 5, 2, 7, 1, 4, 3, 6].map(i => [(i & 1) ? 0.68 : 0.32, 0.14 + 0.24 * (i >> 1)]);   // a spread-out fill order
+function dots(ctx, x, y, s, list, r) {
+  ctx.beginPath();
+  for (const [u, v] of list) { ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+  ctx.fill();
+}
+// ░ ▒ ▓ as 2×2-pixel tiles, one per shade and colour, made on first use (per canvas)
+const PATS = new WeakMap();
+function blockPattern(ctx, lv, ci) {
+  let m = PATS.get(ctx); if (!m) PATS.set(ctx, m = new Map());
+  const key = lv * 100 + ci;
+  let p = m.get(key);
+  if (!p) {
+    const t = document.createElement('canvas'); t.width = t.height = 2;
+    const g = t.getContext('2d'); g.fillStyle = ci < 0 ? SLATE_HI : SLATE[ci];
+    for (const [u, v] of lv === 1 ? [[0, 0]] : lv === 2 ? [[0, 0], [1, 1]] : [[0, 0], [1, 0], [0, 1]]) g.fillRect(u, v, 1, 1);
+    m.set(key, p = ctx.createPattern(t, 'repeat'));
+  }
+  return p;
+}
+// Which way a cell's lit side faces: the surface normal's tilt, plus a little of the light itself so a
+// flat patch still knows.
+function litDir(c) {
+  const gx = c.gx || 0, gy = c.gy || 0, l = Math.hypot(gx, gy, 1);
+  const dx = -gx / l * 3 + L.x * 0.55, dy = -gy / l * 3 + L.y * 0.55, m = Math.hypot(dx, dy) || 1;
+  return [dx / m, dy / m];
+}
+// 六分块 (2×3) and 八分格 (2×4): the cell's small blocks, filled lit side first
+function subFill(ctx, x, y, s, rows, n, dx, dy) {
+  const order = [];
+  for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++)
+    order.push([((q + 0.5) / 2 - 0.5) * dx + ((r + 0.5) / rows - 0.5) * dy + 1e-3 * (q + 2 * r), q, r]);
+  order.sort((a, b) => b[0] - a[0]);
+  const gw = s * 0.06, cw = s / 2, ch = s / rows;
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) { const [, q, r] = order[k]; ctx.rect(x + q * cw + gw / 2, y + r * ch + gw / 2, cw - gw, ch - gw); }
+  ctx.fill();
+}
+const RAYS = [0, 4, 6, 8, 10, 12];                                       // · + ✱ ✳ ✷ ✹
+// c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
+function draw(ctx, id, x, y, s, level, c) {
+  const t = c.ci < 0 ? 1 : (c.ci || 0) / NS;
+  if (id === 'block') {
+    // a tall bar, like a block glyph in a terminal cell: ░ ▒ ▓ fine dither, █ solid; outline cells ░
+    if (c.bg) { ctx.fillRect(x + s * 0.28, y + s * 0.5, s * 0.44, Math.max(0.8, s * 0.1)); return; }
+    const lv = c.edge ? 1 : level, bx = x + s * 0.14, by = y + s * 0.04, bw = s * 0.72, bh = s * 0.92;
+    if (lv >= 4) { ctx.fillRect(bx, by, bw, bh); return; }
+    const prev = ctx.fillStyle;
+    ctx.fillStyle = blockPattern(ctx, lv, c.ci);
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.fillStyle = prev;
+  } else if (id === 'halftone') {
+    // one round dot per cell, the brighter the bigger, like a screen print
+    const r = c.bg ? s * 0.07 : s * 0.5 * Math.sqrt(0.05 + 0.95 * (c.edge ? t * 0.5 : t));
+    ctx.beginPath(); ctx.arc(x + s / 2, y + s / 2, r, 0, 6.2832); ctx.fill();
+  } else if (id === 'contour') {
+    // the body is drawn afterwards as lines of equal height; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
+  } else if (id === 'mosaic') {
+    // glazed tiles with a grout line, six flat tones
+    if (c.bg) return;
+    const g = s * (c.edge ? 0.22 : 0.08);
+    if (!c.edge && c.ci >= 0) ctx.fillStyle = SLATE[Math.round(Math.round(t * 5) / 5 * NS)];
+    ctx.beginPath();
+    if (ctx.roundRect) ctx.roundRect(x + g, y + g, s - 2 * g, s - 2 * g, s * 0.2); else ctx.rect(x + g, y + g, s - 2 * g, s - 2 * g);
+    ctx.fill();
+  } else if (id === 'braille') {
+    // a 2×4 braille cell, more of its eight dots where brighter
+    const n = c.bg ? 1 : c.edge ? 2 : Math.max(2, level), r = s * (c.bg ? 0.07 : 0.105);
+    ctx.beginPath();
+    for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
+    ctx.fill();
+  } else if (id === 'sextant' || id === 'octant') {
+    // 2×3 or 2×4 small blocks, more of them where brighter, the lit side first
+    if (c.bg) { ctx.fillRect(x + s * 0.4, y + s * 0.4, s * 0.2, s * 0.2); return; }
+    const rows = id === 'sextant' ? 3 : 4, N = 2 * rows, tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const [dx, dy] = litDir(c);
+    subFill(ctx, x, y, s, rows, Math.max(1, Math.min(N, Math.floor(tt * N + bay))), dx, dy);
+  } else if (id === 'star') {
+    // a centre dot; more spokes, then heavier ones, where brighter
+    const cx = x + s / 2, cy = y + s / 2;
+    if (c.bg) { ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * 0.07), 0, 6.2832); ctx.fill(); return; }
+    const tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const n = RAYS[Math.max(0, Math.min(5, Math.floor(tt * 5.99 + bay - 0.5)))], r = s * 0.46;
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * (0.08 + 0.07 * tt)), 0, 6.2832); ctx.fill();
+    if (n) {
+      ctx.lineWidth = Math.max(0.6, s * (0.07 + 0.09 * tt)); ctx.lineCap = 'round'; ctx.beginPath();
+      for (let k = 0; k < n; k++) { const a = -Math.PI / 2 + k * 6.2832 / n; ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+      ctx.stroke();
+    }
+  } else if (id === 'engrave') {
+    // the body is drawn afterwards as lines; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
+  } else {
+    dots(ctx, x, y, s, DOTS[Math.min(5, level)], Math.max(0.9, s * 0.12));    // 点数密度 · : ∴ ∷ ⁙
+  }
+}
+// 等高线: lines of equal height by marching squares over a lattice of samples (nx × ny, spacing d,
+// first sample at ox, oy). hgt: heights in px; ins: 1 inside the body; val: shade 0..1. Outside
+// corners sit just below the lowest inside one, so the outermost line traces the outline.
+function contourLines(ctx, nx, ny, d, ox, oy, hgt, ins, val, D, lw) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), hv = [0, 0, 0, 0], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    let lo = Infinity, v = 0, m = 0;
+    for (const k of q) if (ins[k]) { lo = Math.min(lo, hgt[k]); v += val[k]; m++; }
+    if (!m) continue;
+    for (let k = 0; k < 4; k++) hv[k] = ins[q[k]] ? hgt[q[k]] : lo - D * 0.6;
+    const seg = buckets[Math.round(clamp(v / m) * NB)], x0 = ox + I * d, y0 = oy + J * d;
+    const mn = Math.min(...hv), mx = Math.max(...hv);
+    for (let k = Math.ceil(mn / D - 0.2); k * D + 0.2 * D <= mx; k++) {
+      const iso = k * D + 0.2 * D, pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = hv[e], b = hv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < iso) !== (b < iso)) { const f = (iso - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineWidth = lw; ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    ctx.strokeStyle = SLATE[Math.round(Math.max(0.3, b / NB) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
+}
+
+// 随形线: lines across the body that ride over its back, by marching squares over the height grid. The
+// field is the coordinate along the body (GB) plus a little of the height, so the lines move with the
+// body and bend where it rises; kept small, so a steep edge does not fold a line into a loop. Each line
+// swells with the light, like an engraver's. The outline is traced once, thin.
+function engraveLines(ctx, nx, ny, d, ox, oy, hgt, bxs, ins, val, D, s) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), outline = [], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1], fv = [0, 0, 0, 0];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    const m = ins[q[0]] + ins[q[1]] + ins[q[2]] + ins[q[3]];
+    if (!m) continue;
+    const x0 = ox + I * d, y0 = oy + J * d;
+    if (m < 4) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) { const e2 = (e + 1) & 3; if (ins[q[e]] !== ins[q[e2]]) pts.push(x0 + (cx[e] + cx[e2]) / 2 * d, y0 + (cy[e] + cy[e2]) / 2 * d); }
+      if (pts.length >= 4) outline.push(pts[0], pts[1], pts[2], pts[3]);
+      continue;
+    }
+    const v = (val[q[0]] + val[q[1]] + val[q[2]] + val[q[3]]) / 4, seg = buckets[Math.round(clamp(v) * NB)];
+    for (let k = 0; k < 4; k++) fv[k] = (bxs[q[k]] + 0.3 * hgt[q[k]]) / D;
+    const mn = Math.min(...fv), mx = Math.max(...fv);
+    for (let k = Math.ceil(mn); k <= mx; k++) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = fv[e], b = fv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < k) !== (b < k)) { const f = (k - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    const t = b / NB;
+    ctx.lineWidth = Math.max(0.6, D * (0.07 + 0.4 * t));
+    ctx.strokeStyle = SLATE[Math.round((0.35 + 0.65 * t) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
+  ctx.lineWidth = Math.max(0.6, s * 0.08); ctx.strokeStyle = SLATE[Math.round(NS * 0.3)];
+  ctx.beginPath();
+  for (let k = 0; k < outline.length; k += 4) { ctx.moveTo(outline[k], outline[k + 1]); ctx.lineTo(outline[k + 2], outline[k + 3]); }
+  ctx.stroke();
+}
+
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+const LO = 0.05, HI = 0.68;
+let cell = 8;
+function layout() {
+  dpr = Math.min(2, devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  cell = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * STYLES[styleIdx].k);
+  const tall = H > W;
+  W_.th0 = tall ? -Math.PI / 2 : 0;                               // on a tall screen the shark swims up the screen
+  const len = tall ? H : W, wid = tall ? W : H;
+  W_.Lw = tall ? Math.min(len * 0.68, wid * 1.35) : Math.min(len * 0.62, wid * 0.88);   // room to turn across the short side
+  snow = Array.from({length: Math.round(W * H / 16000)}, () => ({x: rnd(0, W), y: rnd(0, H), z: rnd(0.3, 1)}));
+}
+function update(T, dt) {
+  W_.boost = Math.max(0, W_.boost - dt / 2.2);
+  W_.ph += dt * 6.283 * (0.75 + 1.1 * W_.boost);
+  W_.amp = 0.042 + 0.03 * W_.boost;
+  // a tap turns it quickly; the turn then eases back into its slow wandering
+  W_.turnOff += (W_.turnTo - W_.turnOff) * Math.min(1, dt * 4);
+  W_.turnTo *= Math.exp(-dt / 5);
+  const th = W_.th0 + 0.28 * Math.sin(T * 0.12) + 0.08 * Math.sin(T * 0.33 + 1) + W_.turnOff;
+  const dth = 0.28 * 0.12 * Math.cos(T * 0.12) + 0.08 * 0.33 * Math.cos(T * 0.33 + 1) + (W_.turnTo - W_.turnOff) * 4;
+  W_.th = th; W_.bend = 0;
+  followTrail(dt);
+  W_.rollA += (clamp(dth * 3, -0.44, 0.44) - W_.rollA) * Math.min(1, dt * 3);   // banks into its turns, up to ~25°
+  W_.cr = Math.cos(W_.rollA); W_.sr = Math.sin(W_.rollA);
+  const f = [Math.cos(th), Math.sin(th)];
+  W_.cx = W / 2 - f[0] * W_.Lw * 0.0 + W * 0.02 * Math.sin(T * 0.09);
+  W_.cy = H / 2 - f[1] * W_.Lw * 0.0 + H * 0.02 * Math.sin(T * 0.11);
+  // marine snow drifts past opposite to the swimming direction
+  for (const p of snow) {
+    p.x -= f[0] * dt * W_.Lw * (0.05 + 0.08 * W_.boost) * p.z; p.y -= f[1] * dt * W_.Lw * (0.05 + 0.08 * W_.boost) * p.z;
+    if (p.x < -5) p.x = W + 5; if (p.x > W + 5) p.x = -5; if (p.y < -5) p.y = H + 5; if (p.y > H + 5) p.y = -5;
+  }
+}
+
+function render(T) {
+  const st = STYLES[styleIdx], s = cell, h = s / 2;
+  buildGrid(h, T);
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  paper(ctx, W, H, s, dpr);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const flecks = new Set();
+  for (const p of snow) flecks.add(Math.floor(p.y / s) * cols + Math.floor(p.x / s));
+  const bars = st.id === 'block' ? new Map() : null;
+  const sub = [0, 0, 0, 0];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const x0 = i * s, y0 = j * s;
+    let n = 0, v = 0, gx = 0, gy = 0, ny = 0;
+    for (let k = 0; k < 4; k++) {
+      const I = 2 * i + (k & 1), J = 2 * j + (k >> 1);
+      if (I >= NX || J >= NY) { sub[k] = 0; continue; }
+      const o = J * NX + I;
+      if (GK[o]) { n++; v += GV[o]; gx += GX[o]; gy += GY[o]; sub[k] = GV[o]; } else sub[k] = 0;
+    }
+    let c;
+    if (n >= 2) {
+      v /= n; gx /= n; gy /= n;
+      const l = Math.hypot(gx, gy, 1); ny = -gy / l;
+      c = {v, gx, gy, ny, sub, bg: false};
+    } else {
+      // open water: a few short dashes on the grid, like marine snow on paper
+      if (flecks.has(j * cols + i) || hash(i, j) < 0.006) speck(ctx, x0, y0, s, dpr);
+      continue;
+    }
+    const t = clamp((c.v - LO) / (HI - LO));
+    const level = Math.max(1, Math.min(st.n - 1, Math.floor(t * (st.n - 1) + BAYER[(j & 3) * 4 + (i & 3)])));
+    c.edge = n < 4; c.bay = BAYER[(j & 3) * 4 + (i & 3)]; c.ci = tone(t);
+    ctx.fillStyle = ctx.strokeStyle = SLATE[c.ci];
+    if (bars) {                                                       // 方块阴影: one bar, filled later with its batch
+      const lv = c.edge ? 1 : Math.min(4, level), key = lv * 100 + c.ci;
+      let list = bars.get(key); if (!list) bars.set(key, list = []);
+      list.push(x0 + s * 0.14, y0 + s * 0.04);
+      continue;
+    }
+    draw(ctx, st.id, x0, y0, s, level, c);
+  }
+  if (bars) for (const [key, list] of bars) {
+    const lv = Math.floor(key / 100), ci = key % 100, bw = s * 0.72, bh = s * 0.92;
+    ctx.fillStyle = lv >= 4 ? SLATE[ci] : blockPattern(ctx, lv, ci);
+    ctx.beginPath();
+    for (let k = 0; k < list.length; k += 2) ctx.rect(list[k], list[k + 1], bw, bh);
+    ctx.fill();
+  }
+  if (st.id === 'contour' || st.id === 'engrave') {
+    const val = new Float32Array(NX * NY);
+    for (let o = 0; o < NX * NY; o++) if (GK[o]) val[o] = tone(clamp((GV[o] - LO) / (HI - LO))) / NS;
+    if (st.id === 'engrave') engraveLines(ctx, NX, NY, h, h / 2, h / 2, GH, GB, GK, val, Math.max(5, s * 1.25), s);
+    else contourLines(ctx, NX, NY, h, h / 2, h / 2, GH, GK, val, Math.max(1.6, W_.Lw * 0.007), Math.max(0.8, s * 0.13));
+  }
+}
+
+let last = 0, prevT = 0;
+const t0 = performance.now();
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const now = () => (performance.now() - t0) / 1000;
+function frame(ms) {
+  requestAnimationFrame(frame);
+  if (ms - last < 1000 / 30) return;
+  last = ms;
+  const T = now(), dt = Math.min(0.05, T - prevT); prevT = T;
+  update(still ? 3 : T, still && W_.boost <= 0 ? 0 : dt);
+  render(still ? 3 : T);
+}
+
+/* ---------- interaction ---------- */
+cv.addEventListener('click', e => swim(e));
+const sw = document.getElementById('sw');
+function setStyle(i) {
+  styleIdx = i; document.getElementById('swn').textContent = STYLES[i].name;
+  try { localStorage.setItem('shark-quiet-style', String(i)); } catch (e) {}
+  layout();
+}
+sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
+addEventListener('keydown', e => {
+  const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
+  if (e.key === ' ' || e.key === 'Enter') { if (document.activeElement !== sw) { e.preventDefault(); swim(null); } }
+});
+addEventListener('resize', layout);
+const th = document.getElementById('th'), thi = document.getElementById('thi');
+const MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  thi.innerHTML = dark ? SUN : MOON;
+  setPalette(dark);
+  try { localStorage.setItem('lit-quiet-theme', dark ? 'dark' : 'light'); } catch (e) {}
+}
+th.addEventListener('click', () => setTheme(!DARK));
+let startDark = false;
+try { startDark = localStorage.getItem('lit-quiet-theme') === 'dark'; } catch (e) {}
+setTheme(startDark);
+setStyle(styleIdx);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
