@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>魔鬼鱼 · 六种字符</title>
+<title>魔鬼鱼 · 十种字符</title>
 <style>
 /* VOICE: 安静、克制，像一本灰度印刷的标本图册
-   IDEA: 同一只魔鬼鱼，同一盏灯，六种字符各画一遍
-   PICTURE: 六幅实时渲染的字符画，法线 + 漫反射 + 高光 + 投影；它拍翅、滑翔、转弯时侧身
+   IDEA: 同一只魔鬼鱼，同一盏灯，十种字符各画一遍
+   PICTURE: 十幅实时渲染的字符画，法线 + 漫反射 + 高光 + 投影；它拍翅、滑翔、转弯时侧身
    COLOUR and TYPE: 只有灰阶；标题用宋体，正文用无衬线
    LAYOUT: 单列图版，宽屏两列；底部固定一个光源盘 */
 :root{color-scheme:light dark;--bg:light-dark(#e9e9e7,#111);--ink:light-dark(#1a1a1a,#e6e6e6);--mute:light-dark(#6b6b6b,#8d8d8d);--line:light-dark(#cfcfcc,#262626);--plate:#0c0c0c}
@@ -33,7 +33,7 @@ figcaption span{grid-column:1/-1;color:var(--mute);font-size:14px}
 </head>
 <body>
 <header>
-<h1>魔鬼鱼 · 六种字符</h1>
+<h1>魔鬼鱼 · 十种字符</h1>
 <p>同一只魔鬼鱼、同一盏灯。每一格的明暗都由表面法线和光源方向算出来，再换成对应的字符。它拍几下翅膀就张开翅膀滑一段，转弯时整个身子侧过去，尾巴被动地拖在后面。点一下画面，或者拖动右下角的光源盘，可以移动灯的位置。</p>
 </header>
 <main id="grid"></main>
@@ -47,6 +47,10 @@ const STYLES = [
   {id:'mosaic', name:'马赛克瓷砖', cell:9, n:5, desc:'带缝的圆角方砖，六个平色调。'},
   {id:'braille', name:'盲文点阵', cell:9, n:9, desc:'2×4 盲文格，越亮点亮得越多。'},
   {id:'dots', name:'点数密度', cell:9, n:6, desc:'一格放 1 到 5 个点，越亮点越多。'},
+  {id:'sextant', name:'六分块', cell:10, n:7, desc:'每格切成 2×3 个小方块，越亮填得越多；从这一格朝光的一侧先填，侧身、抬翅时方向跟着转。'},
+  {id:'octant', name:'八分格', cell:11, n:9, desc:'每格 2×4 个小方块，比六分块细一档，同样从朝光的一侧先填。'},
+  {id:'star', name:'放射', cell:11, n:7, desc:'一格一个中心点，越亮辐条越多、越粗：· + ✱ ✳ ✷ ✹。'},
+  {id:'engrave', name:'随形线', cell:8, n:5, desc:'线横着跨过身体，背越高线越弯，像铜版画的刻线；越亮线越粗。'},
 ];
 const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
 const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
@@ -195,7 +199,7 @@ const LO = 0.05, HI = 0.8;                                  // exposure window
 const gray = v => { const g = Math.round(18 + 237 * Math.pow(clamp(v), 0.9)); return `rgb(${g},${g},${g})`; };
 
 /* shade one screen point; returns value, plus gradient into C */
-const C = {v: 0, h: 0, gx: 0, gy: 0, nx: 0, ny: 0, nz: 1, inside: false};
+const C = {v: 0, h: 0, b: 0, gx: 0, gy: 0, nx: 0, ny: 0, nz: 1, inside: false};
 function shadePoint(sx, sy, cx, cy, R, e) {
   const toB = (X, Y) => { const dx = X - cx, dy = Y - cy; return [(dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / R]; };
   const [bx, by] = toB(sx, sy);
@@ -203,7 +207,7 @@ function shadePoint(sx, sy, cx, cy, R, e) {
   C.inside = tk >= 0;
   if (!C.inside) return;
   const alb = ALB, h0 = B.h;
-  C.h = h0 * R;
+  C.h = h0 * R; C.b = bx * R;
   const [ax, ay] = toB(sx + e, sy), [cx2, cy2] = toB(sx, sy + e);
   const ha = body(ax, ay) >= 0 ? B.h : h0, hb = body(cx2, cy2) >= 0 ? B.h : h0;   // one-sided at the outline
   const gx = (ha - h0) * R / e, gy = (hb - h0) * R / e;
@@ -229,15 +233,15 @@ function render(p) {
   ctx.fillStyle = '#0c0c0c'; ctx.fillRect(0, 0, W, H);
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const sub = [0, 0, 0, 0], O = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
-  const LX = cols * 2, LY = rows * 2, lat = st.id === 'contour';      // the sample lattice, for contours
-  const hgt = lat ? new Float32Array(LX * LY) : null, ins = lat ? new Uint8Array(LX * LY) : null, val = lat ? new Float32Array(LX * LY) : null;
+  const LX = cols * 2, LY = rows * 2, lat = st.id === 'contour' || st.id === 'engrave';   // the sample lattice, for the line styles
+  const hgt = lat ? new Float32Array(LX * LY) : null, ins = lat ? new Uint8Array(LX * LY) : null, val = lat ? new Float32Array(LX * LY) : null, bxs = lat ? new Float32Array(LX * LY) : null;
   for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
     const x0 = i * s, y0 = j * s;
     let n = 0, v = 0, gx = 0, gy = 0, ny = 0;
     for (let k = 0; k < 4; k++) {
       shadePoint(x0 + O[k][0] * s, y0 + O[k][1] * s, cx, cy, R, s * 0.5);
       if (C.inside) { n++; v += C.v; gx += C.gx; gy += C.gy; ny += C.ny; sub[k] = C.v; } else sub[k] = -1;
-      if (lat && C.inside) { const o = (2 * j + (k >> 1)) * LX + 2 * i + (k & 1); hgt[o] = C.h; ins[o] = 1; val[o] = clamp((C.v - LO) / (HI - LO)); }
+      if (lat && C.inside) { const o = (2 * j + (k >> 1)) * LX + 2 * i + (k & 1); hgt[o] = C.h; bxs[o] = C.b; ins[o] = 1; val[o] = clamp((C.v - LO) / (HI - LO)); }
     }
     const bay = BAYER[(j & 3) * 4 + (i & 3)];
     let c;
@@ -259,14 +263,15 @@ function render(p) {
     }
     const t = clamp((c.v - LO) / (HI - LO));
     const level = c.bg ? 1 : Math.max(1, Math.min(st.n - 1, Math.floor(t * (st.n - 1) + bay)));
-    c.edge = !c.bg && n < 4; c.ci = c.v > 0.74 ? -1 : Math.round(t * NS);
+    c.edge = !c.bg && n < 4; c.bay = bay; c.ci = c.v > 0.74 ? -1 : Math.round(t * NS);
     ctx.fillStyle = ctx.strokeStyle = c.bg ? gray(c.v) : c.ci < 0 ? SLATE_HI : SLATE[c.ci];
     draw(ctx, st.id, x0, y0, s, level, c);
   }
-  if (lat) contourLines(ctx, LX, LY, s / 2, s / 4, s / 4, hgt, ins, val, Math.max(1.4, R * 0.012), Math.max(0.8, s * 0.12));
+  if (st.id === 'contour') contourLines(ctx, LX, LY, s / 2, s / 4, s / 4, hgt, ins, val, Math.max(1.4, R * 0.012), Math.max(0.8, s * 0.12));
+  if (st.id === 'engrave') engraveLines(ctx, LX, LY, s / 2, s / 4, s / 4, hgt, bxs, ins, val, Math.max(5, s * 1.25), s);
 }
 
-/* ---------- glyphs: six families with a real range of light and dark, drawn as shapes ----------
+/* ---------- glyphs: ten families with a real range of light and dark, drawn as shapes ----------
    Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
    so form and lighting read. (The old flat families, which could only switch a stroke or two on and
    off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
@@ -295,6 +300,25 @@ function blockPattern(ctx, lv, ci) {
   }
   return p;
 }
+// Which way a cell's lit side faces: the surface normal's tilt, plus a little of the light itself so a
+// flat patch (and the legend) still knows.
+function litDir(c) {
+  const gx = c.gx || 0, gy = c.gy || 0, l = Math.hypot(gx, gy, 1);
+  const dx = -gx / l * 3 + light.x * 0.55, dy = -gy / l * 3 + light.y * 0.55, m = Math.hypot(dx, dy) || 1;
+  return [dx / m, dy / m];
+}
+// 六分块 (2×3) and 八分格 (2×4): the cell's small blocks, filled lit side first
+function subFill(ctx, x, y, s, rows, n, dx, dy) {
+  const order = [];
+  for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++)
+    order.push([((q + 0.5) / 2 - 0.5) * dx + ((r + 0.5) / rows - 0.5) * dy + 1e-3 * (q + 2 * r), q, r]);
+  order.sort((a, b) => b[0] - a[0]);
+  const gw = s * 0.06, cw = s / 2, ch = s / rows;
+  ctx.beginPath();
+  for (let k = 0; k < n; k++) { const [, q, r] = order[k]; ctx.rect(x + q * cw + gw / 2, y + r * ch + gw / 2, cw - gw, ch - gw); }
+  ctx.fill();
+}
+const RAYS = [0, 4, 6, 8, 10, 12];                                       // · + ✱ ✳ ✷ ✹
 // c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
 function draw(ctx, id, x, y, s, level, c) {
   const t = c.ci < 0 ? 1 : (c.ci || 0) / NS;
@@ -328,6 +352,27 @@ function draw(ctx, id, x, y, s, level, c) {
     ctx.beginPath();
     for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
     ctx.fill();
+  } else if (id === 'sextant' || id === 'octant') {
+    // 2×3 or 2×4 small blocks, more of them where brighter, the lit side first
+    if (c.bg) { ctx.fillRect(x + s * 0.4, y + s * 0.4, s * 0.2, s * 0.2); return; }
+    const rows = id === 'sextant' ? 3 : 4, N = 2 * rows, tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const [dx, dy] = litDir(c);
+    subFill(ctx, x, y, s, rows, Math.max(1, Math.min(N, Math.floor(tt * N + bay))), dx, dy);
+  } else if (id === 'star') {
+    // a centre dot; more spokes, then heavier ones, where brighter
+    const cx = x + s / 2, cy = y + s / 2;
+    if (c.bg) { ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * 0.07), 0, 6.2832); ctx.fill(); return; }
+    const tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
+    const n = RAYS[Math.max(0, Math.min(5, Math.floor(tt * 5.99 + bay - 0.5)))], r = s * 0.46;
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(0.7, s * (0.08 + 0.07 * tt)), 0, 6.2832); ctx.fill();
+    if (n) {
+      ctx.lineWidth = Math.max(0.6, s * (0.07 + 0.09 * tt)); ctx.lineCap = 'round'; ctx.beginPath();
+      for (let k = 0; k < n; k++) { const a = -Math.PI / 2 + k * 6.2832 / n; ctx.moveTo(cx, cy); ctx.lineTo(cx + Math.cos(a) * r, cy + Math.sin(a) * r); }
+      ctx.stroke();
+    }
+  } else if (id === 'engrave') {
+    // the body is drawn afterwards as lines; here only the open water
+    if (c.bg) ctx.fillRect(x + s * 0.3, y + s * 0.5, s * 0.4, Math.max(0.7, s * 0.08));
   } else {
     dots(ctx, x, y, s, DOTS[Math.min(5, level)], Math.max(0.9, s * 0.12));    // 点数密度 · : ∴ ∷ ⁙
   }
@@ -365,10 +410,56 @@ function contourLines(ctx, nx, ny, d, ox, oy, hgt, ins, val, D, lw) {
   });
 }
 
+// 随形线: lines across the body that ride over its back, by marching squares over the same lattice as the
+// contours. The field is the coordinate along the body (bxs) plus a little of the height, so the lines move
+// with the manta and bend where it rises; kept small, so a steep edge does not fold a line into a loop.
+// Each line swells with the light, like an engraver's. The outline is traced once, thin.
+function engraveLines(ctx, nx, ny, d, ox, oy, hgt, bxs, ins, val, D, s) {
+  const NB = 8, buckets = Array.from({length: NB + 1}, () => []), outline = [], cx = [0, 1, 1, 0], cy = [0, 0, 1, 1], fv = [0, 0, 0, 0];
+  for (let J = 0; J < ny - 1; J++) for (let I = 0; I < nx - 1; I++) {
+    const o = J * nx + I, q = [o, o + 1, o + nx + 1, o + nx];
+    const m = ins[q[0]] + ins[q[1]] + ins[q[2]] + ins[q[3]];
+    if (!m) continue;
+    const x0 = ox + I * d, y0 = oy + J * d;
+    if (m < 4) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) { const e2 = (e + 1) & 3; if (ins[q[e]] !== ins[q[e2]]) pts.push(x0 + (cx[e] + cx[e2]) / 2 * d, y0 + (cy[e] + cy[e2]) / 2 * d); }
+      if (pts.length >= 4) outline.push(pts[0], pts[1], pts[2], pts[3]);
+      continue;
+    }
+    const v = (val[q[0]] + val[q[1]] + val[q[2]] + val[q[3]]) / 4, seg = buckets[Math.round(clamp(v) * NB)];
+    for (let k = 0; k < 4; k++) fv[k] = (bxs[q[k]] + 0.3 * hgt[q[k]]) / D;
+    const mn = Math.min(...fv), mx = Math.max(...fv);
+    for (let k = Math.ceil(mn); k <= mx; k++) {
+      const pts = [];
+      for (let e = 0; e < 4; e++) {
+        const a = fv[e], b = fv[(e + 1) & 3], e2 = (e + 1) & 3;
+        if ((a < k) !== (b < k)) { const f = (k - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * d, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * d); }
+      }
+      if (pts.length >= 4) seg.push(pts[0], pts[1], pts[2], pts[3]);
+      if (pts.length === 8) seg.push(pts[4], pts[5], pts[6], pts[7]);
+    }
+  }
+  ctx.lineCap = 'round';
+  buckets.forEach((seg, b) => {
+    if (!seg.length) return;
+    const t = b / NB;
+    ctx.lineWidth = Math.max(0.6, D * (0.07 + 0.4 * t));
+    ctx.strokeStyle = SLATE[Math.round((0.35 + 0.65 * t) * NS)];
+    ctx.beginPath();
+    for (let k = 0; k < seg.length; k += 4) { ctx.moveTo(seg[k], seg[k + 1]); ctx.lineTo(seg[k + 2], seg[k + 3]); }
+    ctx.stroke();
+  });
+  ctx.lineWidth = Math.max(0.6, s * 0.08); ctx.strokeStyle = SLATE[Math.round(NS * 0.3)];
+  ctx.beginPath();
+  for (let k = 0; k < outline.length; k += 4) { ctx.moveTo(outline[k], outline[k + 1]); ctx.lineTo(outline[k + 2], outline[k + 3]); }
+  ctx.stroke();
+}
+
 function drawLegend(p, lc, W, H) {
-  const st = p.st, n = st.n, s = Math.min(H, W / (st.id === 'contour' ? 4 : n - 1));
+  const st = p.st, n = st.n, s = Math.min(H, W / (st.id === 'contour' || st.id === 'engrave' ? 4 : n - 1));
   lc.clearRect(0, 0, W, H);
-  const steps = st.id === 'contour' ? 4 : n - 1;                       // one sample per level, faint to bright
+  const steps = st.id === 'contour' || st.id === 'engrave' ? 4 : n - 1;   // one sample per level, faint to bright
   for (let k = 1; k <= steps; k++) {
     const t = k / steps, x = W - (steps - k + 1) * s, y = (H - s) / 2;
     lc.fillStyle = '#0c0c0c'; lc.fillRect(x, y, s, s);
@@ -377,6 +468,10 @@ function drawLegend(p, lc, W, H) {
     if (st.id === 'contour') {                                            // nested rings: more lines where it rises
       lc.lineWidth = 1; lc.beginPath();
       for (let r = 1; r <= k; r++) { lc.moveTo(x + s / 2 + r * s / 9, y + s / 2); lc.arc(x + s / 2, y + s / 2, r * s / 9, 0, 6.2832); }
+      lc.stroke();
+    } else if (st.id === 'engrave') {                                     // two lines, thicker where brighter
+      lc.lineWidth = Math.max(0.7, s * (0.06 + 0.2 * t)); lc.lineCap = 'round'; lc.beginPath();
+      for (const u of [0.3, 0.7]) { lc.moveTo(x + s * 0.15, y + s * u); lc.quadraticCurveTo(x + s / 2, y + s * (u - 0.18), x + s * 0.85, y + s * u); }
       lc.stroke();
     } else draw(lc, st.id, x, y, s, st.id === 'braille' ? Math.round(1 + t * 7) : k, c);
   }
