@@ -203,9 +203,10 @@ function arms(step) {
         const psi = i * TAU / m, cp = Math.cos(psi), sp = Math.sin(psi);
         const frill = Math.pow(Math.abs(cp), 6) * (0.5 + 0.5 * Math.sin(40 * s + 3 * psi - 2 * T));   // the ruffled edges
         const u = wa * cp * (1 + 0.25 * frill), v = wb * sp;
-        let nx = wb * cp * e1x + wa * sp * e2x, nz = wb * cp * e1z + wa * sp * e2z;   // the ellipse's normal
-        const l = Math.hypot(nx, 0.12, nz); nx /= l; nz /= l;
-        splat(cx + u * e1x + v * e2x, y, cz + u * e1z + v * e2z, lu, lv, nx, 0.12 / l, nz, (0.5 + 0.22 * frill) * shade, 0.35, 30, 2);
+        let nx = wb * cp * e1x + wa * sp * e2x, nz = wb * cp * e1z + wa * sp * e2z;   // the ellipse's normal,
+        const l0 = Math.hypot(nx, nz); nx /= l0; nz /= l0;                // made unit first, then tipped up a little
+        const l = Math.hypot(nx, 0.12, nz);
+        splat(cx + u * e1x + v * e2x, y, cz + u * e1z + v * e2z, lu, lv, nx / l, 0.12 / l, nz / l, (0.5 + 0.22 * frill) * shade, 0.35, 30, 2);
       }
     }
   }
