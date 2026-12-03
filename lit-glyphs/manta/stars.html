@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>魔鬼鱼 · 星座</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@300;400&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静、留白、低声
+   IDEA: 同一只安静版魔鬼鱼，用星座画出明暗
+   PICTURE: 正中一只放大的字符动物；淡淡的方格纸，落在格子上的短横像海雪
+   COLOUR and TYPE: 冷白纸 + 带蓝的石板灰墨，只有五档；夜里是墨蓝底配月光灰蓝。控件用细体无衬线和等宽小字
+   LAYOUT: 只有动物；右下一条小控件切换字符风格和深浅色 */
+:root{color-scheme:light;--page:#f4f5f7;--ink:#2f3540;--muted:#8a919c;--glass:rgba(236,239,243,.5);--border:rgba(70,84,104,.12);--hover:rgba(70,84,104,.07);--shadow:0 10px 30px rgba(40,50,70,.06),0 2px 4px rgba(40,50,70,.035)}
+:root[data-theme=dark]{color-scheme:dark;--page:#0b0e15;--ink:#d9dfea;--muted:#8691a6;--glass:rgba(22,27,40,.55);--border:rgba(160,175,205,.13);--hover:rgba(160,175,205,.09);--shadow:0 16px 50px rgba(0,3,10,.35)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--page);color:var(--ink);font:300 14px/1.5 "Inter Tight",-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif;transition:background .45s,color .45s}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:manipulation;cursor:pointer}
+.glass{background:var(--glass);border:1px solid var(--border);box-shadow:var(--shadow),inset 0 1px 0 rgba(255,255,255,.25);-webkit-backdrop-filter:blur(14px);backdrop-filter:blur(14px)}
+.mono{font:500 9px/1 "JetBrains Mono",ui-monospace,monospace;letter-spacing:1.2px;text-transform:lowercase}
+.dock{position:fixed;right:max(22px,env(safe-area-inset-right));bottom:max(20px,env(safe-area-inset-bottom));display:flex;align-items:center;gap:2px;padding:4px;border-radius:12px}
+.dock button{display:flex;align-items:center;gap:8px;height:36px;min-width:44px;padding:0 12px;border:0;border-radius:9px;background:transparent;color:var(--muted);font:inherit;font-size:12px;cursor:pointer;transition:background .2s,color .2s}
+.dock button:hover{background:var(--hover);color:var(--ink)}
+.dock button:focus-visible{outline:2px solid var(--muted);outline-offset:2px}
+.dock .sep{width:1px;height:14px;background:var(--border);margin:0 2px}
+.dock svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.dock .lbl{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;color:var(--muted);font-size:12px}
+</style>
+</head>
+<body>
+<canvas id="cv" aria-label="一页淡淡的方格纸上，从正上方看一只魔鬼鱼拍翅、滑翔、转弯，用星座画出明暗；点一下画面，灯会移到那里"></canvas>
+<div class="dock glass">
+  <span id="sw" class="lbl"><span class="mono">style</span><span id="swn">星座</span></span>
+  <span class="sep"></span>
+  <button id="th" aria-label="切换深浅色"><svg id="thi" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg></button>
+</div>
+<script>
+{
+const STYLES = [{id:'stars', name:'星座', cell:9}];
+const BAYER = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5].map(v => (v + 0.5) / 16);
+const clamp = (v, a = 0, b = 1) => v < a ? a : v > b ? b : v;
+const sstep = (a, b, x) => { const t = clamp((x - a) / (b - a)); return t * t * (3 - 2 * t); };
+const hash = (i, j) => { let h = (i * 374761393 + j * 668265263) | 0; h = (h ^ (h >>> 13)) * 1274126177 | 0; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; };
+
+/* ---------- light ---------- */
+const light = {px: -0.52, py: -0.58, x: 0, y: 0, z: 1};
+function setLight(px, py) {
+  const r = Math.hypot(px, py), m = 0.97;
+  if (r > m) { px *= m / r; py *= m / r; }
+  light.px = px; light.py = py;
+  const z = Math.max(0.12, Math.sqrt(1 - px * px - py * py));
+  const l = Math.hypot(px, py, z);
+  light.x = px / l; light.y = py / l; light.z = z / l;
+}
+
+/* ---------- the manta, in body space: x forward (nose +), y across, half-span = 1 ---------- */
+let ALB = 0.5, TAILMIN = 0.02;
+function thick(x, y, yt) {        // thickness at (x, y), y signed span; yt: where the whip lies across; −1 outside
+  const s = Math.abs(y);
+  let z = -1; ALB = 0.5;
+  if (s <= 1) {
+    const q = Math.max(0, s - 0.12) / 0.88, u0 = clamp((s - 0.1) / 0.9);
+    const xl = 0.31 - 0.4 * Math.max(0, s - 0.12) - 0.15 * q ** 5;   // straight leading edge, tip swept back
+    const xt = -0.36 + 0.17 * u0 + 0.16 * Math.pow(Math.sin(Math.PI * u0), 0.8)
+      - 0.05 * Math.exp(-(((s - 0.07) / 0.04) ** 2));               // concave trailing edge, pelvic lobes
+    if (x <= xl && x >= xt) {
+      const t = (x - xt) / (xl - xt);                       // 0 trailing … 1 leading
+      const f = Math.sqrt(1 - t) * t / 0.385;               // round leading edge, thin trailing edge
+      const amp = 0.05 * Math.pow(1 - s, 0.8) + 0.12 * Math.exp(-((s / 0.17) ** 2));
+      z = f * amp + 0.003;
+      // pale shoulder patches, dark mouth
+      const u = (s - 0.13) / 0.3;
+      if (u > -0.1 && u < 1.1) {
+        const p = sstep(-0.1, 0.12, u) * (1 - sstep(0.85, 1.1, u)) *
+          sstep(0.0, 0.05, (0.2 - 0.1 * u) - x) * sstep(0.0, 0.05, x - (0.0 + 0.12 * u));
+        ALB = 0.5 + 0.36 * p;
+      }
+      if (s < 0.11) ALB *= 0.55 + 0.45 * sstep(0.015, 0.05, xl - x);  // dark mouth rim
+    }
+  }
+  for (const sg of [1, -1]) {                                // cephalic fins, curling slightly inward
+    const fx = x - 0.36, fy = y - sg * (0.115 - 0.12 * Math.max(0, fx));
+    const dx = fx / 0.085, dy = fy / 0.024;
+    const d = dx * dx + dy * dy;
+    if (d < 1) { z = Math.max(z, 0.026 * Math.sqrt(1 - d) + 0.008); ALB = 0.42; }
+  }
+  if (x < -0.34 && x > -1.0) {                               // whip tail
+    const u = (-0.34 - x) / 0.64;
+    const w = Math.max(TAILMIN, 0.016 * (1 - 0.75 * u)), st = Math.abs(yt);
+    if (st < w && z < 0.012) { z = Math.max(z, 0.02 * (1 - 0.6 * u) * Math.sqrt(1 - (st / w) ** 2)); ALB = 0.62; }
+  }
+  return z;
+}
+
+/* ---------- motion ----------
+   The manta holds its place in the middle of the plate while the water goes by. Its heading weaves; a
+   turn rolls the whole disc toward the inside. It beats its wings for a while, then glides with them
+   held out. The whip tail is passive: it lies along the path the disc has come (worked out from the
+   recent headings) and each wing beat sends one small ripple down it. */
+const M = {T: -1, th: 0, fx: 0, fy: 0, rx: 0, ry: 0, cr: 1, sr: 0, A: 0.64, ph: 0, flap: 1};
+const thAt = T => -Math.PI / 2 + 0.42 * Math.sin(0.23 * T) + 0.1 * Math.sin(0.57 * T + 1);
+const dthAt = T => 0.42 * 0.23 * Math.cos(0.23 * T) + 0.1 * 0.57 * Math.cos(0.57 * T + 1);
+// beat for ~6.5 s, ease out, glide ~2 s, ease back in (a 10 s cycle)
+const flapAt = T => { const u = ((T % 10) + 10) % 10; return u < 6.5 ? 1 : u < 7.2 ? 1 - sstep(6.5, 7.2, u) : u < 9.3 ? 0 : sstep(9.3, 10, u); };
+const OFF = new Float32Array(25), SWIM = 0.56;                // whip offsets for a = 0, 1/24 … 1 half-spans back; pace in half-spans/s
+function pose(T) {
+  const dt = M.T < 0 ? 0 : clamp(T - M.T, 0, 0.1);
+  M.T = T;
+  M.flap = flapAt(T);
+  M.ph += dt * 2.5 * (0.4 + 0.6 * M.flap);
+  M.A = 0.05 + 0.59 * M.flap;
+  M.th = thAt(T);
+  const roll = clamp(dthAt(T) * 3.2, -0.5, 0.5);                // up to ~30°, inside wing down
+  M.cr = Math.cos(roll); M.sr = Math.sin(roll);
+  M.fx = Math.cos(M.th); M.fy = Math.sin(M.th);
+  M.rx = -M.fy; M.ry = M.fx;
+  // the path behind: step back in time along the headings, at the swimming pace
+  let px = 0, py = 0;
+  OFF[0] = 0;
+  for (let k = 1; k <= 24; k++) {
+    const tau = (k - 0.5) / 24 / SWIM, th = thAt(T - tau);
+    px -= Math.cos(th) / 24; py -= Math.sin(th) / 24;
+    OFF[k] = px * M.rx + py * M.ry;
+  }
+  // the disc is rigid and the whip leaves it straight back: take away offset and slope at the root
+  const kr = 0.34 * 24, k0 = Math.floor(kr), root = OFF[k0] + (OFF[k0 + 1] - OFF[k0]) * (kr - k0), slope = (OFF[k0 + 4] - OFF[k0]) / 4;
+  for (let k = 0; k <= 24; k++) OFF[k] = k < kr ? 0 : clamp(OFF[k] - root - slope * (k - kr), -0.25, 0.25);
+}
+const tailOff = x => { const f = clamp(-x * 24, 0, 24), k = Math.min(23, Math.floor(f)); return OFF[k] + (OFF[k + 1] - OFF[k]) * (f - k); };
+// lopsided, mostly up: raised high the span pulls in by about a third, at the bottom the wings are flat
+const lift = (x, sp) => M.A * (0.55 + Math.sin(M.ph + 2.4 * x - 1.1 * sp));
+const EX = 1.7;                                              // height exaggeration
+/* the body under a plate point: x forward, yp across (half-spans, measured on the plate). Each wing
+   bends up along its span (height lift·s²); seen from above a raised wing is foreshortened, the part at
+   span s showing at asinh(2·lift·s)/(2·lift). The roll φ turns a point at side Y and height z to
+   y = Y·cosφ + z·sinφ. Both are inverted here; returns the thickness (−1 outside) and sets B.h. */
+const B = {h: 0, u: 0, v: 0};
+function body(x, yp) {
+  let Y = yp / M.cr;
+  if (M.sr) for (let k = 0; k < 5; k++) { const a = lift(x, Math.abs(Y)); Y += ((yp - a * Y * Y * M.sr) / M.cr - Y) * 0.7; }
+  const ya = Math.abs(Y);
+  let sp = ya;
+  for (let k = 0; k < 3; k++) { const a = Math.abs(lift(x, sp)) + 1e-4; sp = Math.sinh(2 * a * ya) / (2 * a); }
+  const u = clamp((-0.34 - x) / 0.66);
+  const ripple = 0.03 * (M.A / 0.64) * Math.pow(u, 1.6) * Math.sin(M.ph - 1.2 - 2.6 * u);
+  const tk = thick(x, Y < 0 ? -sp : sp, Y - tailOff(x) - ripple);
+  if (tk >= 0) B.h = (Math.max(tk, 0) * EX + 0.4 * lift(x, sp) * sp * sp) * M.cr - Y * M.sr * 0.75;
+  B.u = x; B.v = Y < 0 ? -sp : sp;
+  return tk;
+}
+
+/* ---------- one full-screen picture; the way of drawing light is chosen in the dock ---------- */
+const cv = document.getElementById('cv'), ctx = cv.getContext('2d');
+let styleIdx = 0;
+const p = {st: STYLES[styleIdx], cv, ctx, W: 0, H: 0, dpr: 1};
+function size() {
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  p.W = innerWidth; p.H = innerHeight; p.dpr = dpr;
+  cv.width = Math.round(p.W * dpr); cv.height = Math.round(p.H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+cv.addEventListener('click', e => setLight(e.clientX / p.W * 2 - 1, e.clientY / p.H * 2 - 1));   // the lamp moves to where you tap
+
+const LO = 0.05, HI = 0.8;                                  // exposure window
+
+/* shade one screen point */
+const C = {v: 0, h: 0, u: 0, w: 0, inside: false};
+function shadePoint(sx, sy, cx, cy, R, e) {
+  const toB = (X, Y) => { const dx = X - cx, dy = Y - cy; return [(dx * M.fx + dy * M.fy) / R, (dx * M.rx + dy * M.ry) / R]; };
+  const [bx, by] = toB(sx, sy);
+  const tk = body(bx, by);
+  C.inside = tk >= 0;
+  if (!C.inside) return;
+  const alb = ALB, h0 = B.h;
+  C.h = h0 * R; C.u = B.u; C.w = B.v;
+  const [ax, ay] = toB(sx + e, sy), [cx2, cy2] = toB(sx, sy + e);
+  const ha = body(ax, ay) >= 0 ? B.h : h0, hb = body(cx2, cy2) >= 0 ? B.h : h0;   // one-sided at the outline
+  const gx = (ha - h0) * R / e, gy = (hb - h0) * R / e;
+  let nx = -gx, ny = -gy, nz = 1; const l = Math.hypot(nx, ny, nz); nx /= l; ny /= l; nz /= l;
+  const ndl = nx * light.x + ny * light.y + nz * light.z;
+  const diff = Math.max(0, (ndl + 0.25) / 1.25);             // slight wrap: light scattered in water
+  let hx = light.x, hy = light.y, hz = light.z + 1; const hl = Math.hypot(hx, hy, hz);
+  const ndh = Math.max(0, (nx * hx + ny * hy + nz * hz) / hl);
+  const spec = Math.pow(ndh, 30) * 0.18;                     // wet skin, softened to a sheen
+  const amb = 0.1 + 0.1 * nz;                                // sky light from above
+  C.v = alb * (amb + 0.95 * diff) + spec;
+}
+
+/* The lattice: one sample every half cell. ins: inside the body; val: light 0..1; hgt: height (px);
+   bu, bw: where on the body (x forward, signed span), so points can ride on the skin. */
+const L = {N: 0, ins: null, val: null, hgt: null, bu: null, bw: null};
+function lattice(N) {
+  if (L.N < N) { L.N = N; L.ins = new Uint8Array(N); L.val = new Float32Array(N); L.hgt = new Float32Array(N); L.bu = new Float32Array(N); L.bw = new Float32Array(N); }
+  L.ins.fill(0, 0, N);
+}
+let lastT = -1, DRIFT = {x: 0, y: 0};
+function render(p) {
+  const {ctx, W, H, st, dpr} = p, s = Math.round(clamp(Math.min(W, H) / 84, 5, 9) * st.cell / 8);
+  const cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  const R = Math.min(W * 0.42, H * 0.36);
+  const cx = W / 2 + 0.06 * R * Math.sin(0.31 * M.T), cy = H * 0.47 + 0.04 * R * Math.sin(0.7 * M.T);
+  const reach = 1.25 * R;
+  TAILMIN = 0.6 * s / R;
+  const dt = lastT < 0 ? 0 : clamp(M.T - lastT, 0, 0.1); lastT = M.T;
+  DRIFT.x += M.fx * SWIM * R * dt; DRIFT.y += M.fy * SWIM * R * dt;   // the water goes by
+  paper(ctx, W, H, s, dpr);
+  const d = s / 2, NX = cols * 2, NY = rows * 2;
+  lattice(NX * NY);
+  const {ins, val, hgt, bu, bw} = L;
+  for (let J = 0; J < NY; J++) {
+    const y = (J + 0.5) * d;
+    if (Math.abs(y - cy) > reach) continue;
+    for (let I = 0; I < NX; I++) {
+      const x = (I + 0.5) * d;
+      if (Math.abs(x - cx) > reach) continue;
+      shadePoint(x, y, cx, cy, R, d);
+      if (!C.inside) continue;
+      const o = J * NX + I;
+      ins[o] = 1; val[o] = clamp((C.v - LO) / (HI - LO)); hgt[o] = C.h; bu[o] = C.u; bw[o] = C.w;
+    }
+  }
+  // open water: a few short dashes on the grid, like marine snow on paper
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const o = 2 * j * NX + 2 * i;
+    if (ins[o] || ins[o + 1] || ins[o + NX] || ins[o + NX + 1]) continue;
+    if (hash(i, j) < 0.006 || hash(i + 7 * Math.floor(M.T * 0.6), j - Math.floor(M.T * 0.9)) < 0.003) speck(ctx, i * s, j * s, s, dpr);
+  }
+  const G = {ctx, W, H, s, d, NX, NY, R, dt, dpr};
+  DRAW[st.id](G);
+}
+
+/* Points fixed on the skin, about gpx apart: the body is cut into squares of that size, each with one
+   point somewhere inside (from a hash), placed on screen at the nearest sample. They swim and flap with
+   the manta instead of sliding over it. */
+function sites(G, gpx) {
+  const {NX, d, R} = G, {ins, val, bu, bw} = L, g = gpx / R, map = new Map(), N = NX * G.NY;
+  for (let o = 0; o < N; o++) {
+    if (!ins[o]) continue;
+    const u = bu[o], w = bw[o], ci = Math.floor(u / g), cj = Math.floor(w / g);
+    const du = (ci + 0.15 + 0.7 * hash(ci + 911, cj - 37)) * g - u, dw = (cj + 0.15 + 0.7 * hash(ci - 53, cj + 1201)) * g - w;
+    const d2 = du * du + dw * dw, key = (ci + 4096) * 8192 + cj + 4096;
+    const e = map.get(key);
+    if (!e) map.set(key, {d2, o, du, dw, ci, cj, key});
+    else if (d2 < e.d2) { e.d2 = d2; e.o = o; e.du = du; e.dw = dw; }
+  }
+  const out = [], lim = (1.1 * d / R) ** 2;
+  for (const e of map.values()) {
+    if (e.d2 > lim) continue;                                // its point is off the body (past the outline)
+    const I = e.o % NX, J = (e.o - I) / NX;
+    e.x = (I + 0.5) * d + R * (e.du * M.fx + e.dw * M.rx * M.cr);
+    e.y = (J + 0.5) * d + R * (e.du * M.fy + e.dw * M.ry * M.cr);
+    e.t = val[e.o];
+    out.push(e);
+  }
+  return out;
+}
+const keyOf = (ci, cj) => (ci + 4096) * 8192 + cj + 4096;
+
+/* ---------- 星座 ----------
+   Stars sit on the skin, more of them where it is lit. Each star is joined to the nearest brighter star
+   close by, so every line climbs toward the light and the lines gather at the brightest stars, which
+   get a small four-point glint. They twinkle a little, slowly (once every 8–14 s). The outline is a faint dotted line.
+   The stars are fixed points of the body: it is cut into squares about g px apart (in its own
+   coordinates), each with one point somewhere inside from a hash, and that point is drawn where the
+   body is on screen now. So they swim, bend and flap with the animal instead of sliding over it. */
+const ctone = t => Math.round((0.2 + 0.8 * Math.round(Math.pow(clamp(t), 0.7) * 4) / 4) * NS);   // five tones from a visible faintest
+
+// From a lattice: NX×NY samples h apart (centres at (I+½)h). K: inside; U, V: where on the body (px, along
+// and across, straightened so they stay with the flesh); TV: light 0..1; toScreen(du, dv): a small step on
+// the body, on screen.
+function latticeSites(NX, NY, h, K, U, V, TV, g, toScreen) {
+  const map = new Map(), N = NX * NY;
+  for (let o = 0; o < N; o++) {
+    if (!K[o]) continue;
+    const u = U[o], v = V[o], a = Math.floor(u / g), b = Math.floor(v / g);
+    const du = (a + 0.15 + 0.7 * hash(a + 911, b - 37)) * g - u, dv = (b + 0.15 + 0.7 * hash(a - 53, b + 1201)) * g - v;
+    const d2 = du * du + dv * dv, key = (a + 4096) * 8192 + b + 4096;
+    const e = map.get(key);
+    if (!e) map.set(key, {d2, o, du, dv, a, b});
+    else if (d2 < e.d2) { e.d2 = d2; e.o = o; e.du = du; e.dv = dv; }
+  }
+  const out = [], lim = (1.1 * h) ** 2;
+  for (const e of map.values()) {
+    if (e.d2 > lim) continue;                                // its point is off the body, past the outline
+    const I = e.o % NX, J = (e.o - I) / NX, [dx, dy] = toScreen(e.du, e.dv);
+    out.push({x: (I + 0.5) * h + dx, y: (J + 0.5) * h + dy, t: TV[e.o], a: e.a, b: e.b});
+  }
+  return out;
+}
+
+// the outline of a mask on the lattice: blurred 3×3 and traced where it crosses ½, so it is smooth
+let OB = null;
+function outlineMask(ctx, NX, NY, h, mask, ci, lw, dash) {
+  const N = NX * NY, cx = [0, 1, 1, 0], cy = [0, 0, 1, 1], hv = [0, 0, 0, 0];
+  if (!OB || OB.length < N) OB = new Float32Array(N);
+  for (let J = 1; J < NY - 1; J++) for (let I = 1; I < NX - 1; I++) {
+    const o = J * NX + I;
+    OB[o] = (mask[o - NX - 1] + mask[o - NX] + mask[o - NX + 1] + mask[o - 1] + mask[o] + mask[o + 1] + mask[o + NX - 1] + mask[o + NX] + mask[o + NX + 1]) / 9;
+  }
+  ctx.beginPath();
+  for (let J = 1; J < NY - 2; J++) for (let I = 1; I < NX - 2; I++) {
+    const o = J * NX + I, q = [o, o + 1, o + NX + 1, o + NX];
+    let lo = 1, hi = 0;
+    for (let e = 0; e < 4; e++) { hv[e] = OB[q[e]]; if (hv[e] < lo) lo = hv[e]; if (hv[e] > hi) hi = hv[e]; }
+    if (lo >= 0.5 || hi < 0.5) continue;
+    const x0 = (I + 0.5) * h, y0 = (J + 0.5) * h, pts = [];
+    for (let e = 0; e < 4; e++) {
+      const a = hv[e], b = hv[(e + 1) & 3], e2 = (e + 1) & 3;
+      if ((a < 0.5) !== (b < 0.5)) { const f = (0.5 - a) / (b - a); pts.push(x0 + (cx[e] + (cx[e2] - cx[e]) * f) * h, y0 + (cy[e] + (cy[e2] - cy[e]) * f) * h); }
+    }
+    if (pts.length >= 4) { ctx.moveTo(pts[0], pts[1]); ctx.lineTo(pts[2], pts[3]); }
+    if (pts.length === 8) { ctx.moveTo(pts[4], pts[5]); ctx.lineTo(pts[6], pts[7]); }
+  }
+  ctx.strokeStyle = SLATE[ci]; ctx.lineWidth = lw; ctx.lineCap = 'round';
+  if (dash) ctx.setLineDash(dash);
+  ctx.stroke();
+  if (dash) ctx.setLineDash([]);
+}
+
+// sites: [{x, y, t, a, b}] (a, b: integers naming the point, for its hash); g: their spacing in px; s: cell
+function drawStars(ctx, sites, g, s, T) {
+  const stars = [];
+  for (const e of sites) if (hash(e.a + 77, e.b - 91) < 0.2 + 0.8 * Math.pow(e.t, 1.2)) { e.r = e.t + 0.001 * hash(e.a, e.b); stars.push(e); }
+  // each star to the nearest brighter one within reach, found through a coarse grid
+  const reach = g * 2.1, grid = new Map(), cellOf = (x, y) => (Math.floor(x / reach) + 4096) * 8192 + Math.floor(y / reach) + 4096;
+  for (const e of stars) { const k = cellOf(e.x, e.y); let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(e); }
+  const NB = 10, lines = Array.from({length: NB + 1}, () => []);
+  for (const e of stars) {
+    const i = Math.floor(e.x / reach), j = Math.floor(e.y / reach);
+    let best = null, bd = reach;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+      const l = grid.get((i + a + 4096) * 8192 + j + b + 4096); if (!l) continue;
+      for (const n of l) {
+        if (n.r <= e.r) continue;
+        const dd = Math.hypot(n.x - e.x, n.y - e.y); if (dd < bd) { bd = dd; best = n; }
+      }
+    }
+    if (best) lines[Math.round(Math.min(e.t, best.t) * NB)].push(e.x, e.y, best.x, best.y);
+  }
+  ctx.lineCap = 'round';
+  lines.forEach((seg, k) => {
+    if (!seg.length) return;
+    const t = k / NB;
+    ctx.lineWidth = Math.max(0.5, s * (0.04 + 0.05 * t)); ctx.strokeStyle = SLATE[ctone(0.05 + 0.55 * t)];
+    ctx.beginPath();
+    for (let q = 0; q < seg.length; q += 4) { ctx.moveTo(seg[q], seg[q + 1]); ctx.lineTo(seg[q + 2], seg[q + 3]); }
+    ctx.stroke();
+  });
+  for (const e of stars) {
+    const tw = 0.85 + 0.15 * Math.sin(T * (0.45 + 0.35 * hash(e.b, e.a)) + 6.28 * hash(e.a, e.b)), t = e.t;
+    ctx.fillStyle = ctx.strokeStyle = SLATE[ctone(0.25 + 0.75 * t)];
+    ctx.beginPath(); ctx.arc(e.x, e.y, Math.max(0.7, s * (0.06 + 0.14 * t) * tw), 0, 6.2832); ctx.fill();
+    if (t > 0.6) {
+      const a = s * (0.3 + 0.9 * (t - 0.6)) * tw;
+      ctx.lineWidth = Math.max(0.5, s * 0.06);
+      ctx.beginPath(); ctx.moveTo(e.x - a, e.y); ctx.lineTo(e.x + a, e.y); ctx.moveTo(e.x, e.y - a); ctx.lineTo(e.x, e.y + a); ctx.stroke();
+    }
+  }
+}
+
+const DRAW = {};
+DRAW.stars = G => {
+  const {ctx, s, NX, NY, d, R} = G, g = s * 1.5;
+  const pts = sites(G, g).map(e => ({x: e.x, y: e.y, t: e.t, a: e.ci, b: e.cj}));
+  outlineMask(ctx, NX, NY, d, L.ins, Math.round(NS * 0.3), Math.max(0.7, s * 0.08), [Math.max(0.6, s * 0.08), s * 0.45]);
+  drawStars(ctx, pts, g, s, M.T);
+};
+
+/* ---------- palette: the quiet one ---------- */
+const NS = 32;
+const SLATE = Array.from({length: NS + 1}, (_, k) => `hsl(0,0%,${(27 + 73 * k / NS).toFixed(1)}%)`);
+let DARK = false, PAGE = '#f4f5f7', GRID = 'rgba(47,53,64,0.05)', SPECK = '#c3c9d2';
+const hex = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
+function setPalette(dark) {
+  DARK = dark;
+  const [a, b] = dark ? ['#2a3142', '#c9d2e4'] : ['#d6dbe2', '#475163'];
+  const A = hex(a), B = hex(b);
+  for (let k = 0; k <= NS; k++) { const t = k / NS; SLATE[k] = `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; }
+  PAGE = dark ? '#0b0e15' : '#f4f5f7';
+  GRID = dark ? 'rgba(201,210,228,0.045)' : 'rgba(47,53,64,0.05)';
+  SPECK = dark ? '#3a4458' : '#c3c9d2';
+}
+const tone = t => Math.round((0.2 + 0.8 * Math.round(Math.pow(clamp(t), 0.7) * 4) / 4) * NS);   // five tones from a visible faintest
+function paper(ctx, W, H, s, dpr) {                                  // the page and its faint grid, one square per cell
+  ctx.fillStyle = PAGE; ctx.fillRect(0, 0, W, H);
+  const lw = 1 / dpr, cols = Math.ceil(W / s), rows = Math.ceil(H / s);
+  ctx.fillStyle = GRID;
+  for (let i = 1; i < cols; i++) ctx.fillRect(Math.round(i * s * dpr) / dpr, 0, lw, H);
+  for (let j = 1; j < rows; j++) ctx.fillRect(0, Math.round(j * s * dpr) / dpr, W, lw);
+}
+function speck(ctx, x0, y0, s, dpr) { ctx.fillStyle = SPECK; ctx.fillRect(x0 + s * 0.25, y0 + s * 0.48, s * 0.5, Math.max(1 / dpr, s * 0.08)); }
+
+/* ---------- loop ---------- */
+let t0 = performance.now(), last = 0;
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (now - last < 1000 / 30) return;                        // 30 fps is plenty for this
+  last = now;
+  pose(still ? 6 : (now - t0) / 1000);
+  if (p.W) render(p);
+}
+const sw = document.getElementById('sw');
+function setStyle(i) {
+  styleIdx = i; p.st = STYLES[i]; document.getElementById('swn').textContent = STYLES[i].name;
+}
+addEventListener('keydown', e => {
+});
+addEventListener('resize', size);
+const th = document.getElementById('th'), thi = document.getElementById('thi');
+const MOON = '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>';
+const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>';
+function setTheme(dark) {
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  thi.innerHTML = dark ? SUN : MOON;
+  setPalette(dark);
+  try { localStorage.setItem('lit-quiet-theme', dark ? 'dark' : 'light'); } catch (e) {}
+}
+th.addEventListener('click', () => setTheme(!DARK));
+let startDark = false;
+try { startDark = localStorage.getItem('lit-quiet-theme') === 'dark'; } catch (e) {}
+setTheme(startDark);
+setLight(light.px, light.py);
+size();
+setStyle(styleIdx);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
