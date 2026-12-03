@@ -34,8 +34,6 @@ const STYLES = [
   {id: 'mosaic', name: '马赛克瓷砖', k: 1.15, n: 5},
   {id: 'braille', name: '盲文点阵', k: 1.15, n: 9},
   {id: 'dots', name: '点数密度', k: 1.1, n: 6},
-  {id: 'sextant', name: '六分块', k: 1.2, n: 7},
-  {id: 'octant', name: '八分格', k: 1.25, n: 9},
   {id: 'star', name: '放射', k: 1.3, n: 7},
   {id: 'engrave', name: '随形线', k: 1.0, n: 5},
 ];
@@ -185,7 +183,7 @@ function caustic(X, Y, T) {
   return Math.pow(Math.max(0, 1 - Math.abs(a + b) * 0.8), 3);   // bright where the two wave sets cancel: thin bright lines
 }
 
-/* ---------- glyphs: ten families with a real range of light and dark, drawn as shapes ----------
+/* ---------- glyphs: eight families with a real range of light and dark, drawn as shapes ----------
    Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
    so form and lighting read. (The old flat families, which could only switch a stroke or two on and
    off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
@@ -213,24 +211,6 @@ function blockPattern(ctx, lv, ci) {
     m.set(key, p = ctx.createPattern(t, 'repeat'));
   }
   return p;
-}
-// Which way a cell's lit side faces: the surface normal's tilt, plus a little of the light itself so a
-// flat patch still knows.
-function litDir(c) {
-  const gx = c.gx || 0, gy = c.gy || 0, l = Math.hypot(gx, gy, 1);
-  const dx = -gx / l * 3 + L.x * 0.55, dy = -gy / l * 3 + L.y * 0.55, m = Math.hypot(dx, dy) || 1;
-  return [dx / m, dy / m];
-}
-// 六分块 (2×3) and 八分格 (2×4): the cell's small blocks, filled lit side first
-function subFill(ctx, x, y, s, rows, n, dx, dy) {
-  const order = [];
-  for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++)
-    order.push([((q + 0.5) / 2 - 0.5) * dx + ((r + 0.5) / rows - 0.5) * dy + 1e-3 * (q + 2 * r), q, r]);
-  order.sort((a, b) => b[0] - a[0]);
-  const gw = s * 0.06, cw = s / 2, ch = s / rows;
-  ctx.beginPath();
-  for (let k = 0; k < n; k++) { const [, q, r] = order[k]; ctx.rect(x + q * cw + gw / 2, y + r * ch + gw / 2, cw - gw, ch - gw); }
-  ctx.fill();
 }
 const RAYS = [0, 4, 6, 8, 10, 12];                                       // · + ✱ ✳ ✷ ✹
 // c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
@@ -266,12 +246,6 @@ function draw(ctx, id, x, y, s, level, c) {
     ctx.beginPath();
     for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
     ctx.fill();
-  } else if (id === 'sextant' || id === 'octant') {
-    // 2×3 or 2×4 small blocks, more of them where brighter, the lit side first
-    if (c.bg) { ctx.fillRect(x + s * 0.4, y + s * 0.4, s * 0.2, s * 0.2); return; }
-    const rows = id === 'sextant' ? 3 : 4, N = 2 * rows, tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
-    const [dx, dy] = litDir(c);
-    subFill(ctx, x, y, s, rows, Math.max(1, Math.min(N, Math.floor(tt * N + bay))), dx, dy);
   } else if (id === 'star') {
     // a centre dot; more spokes, then heavier ones, where brighter
     const cx = x + s / 2, cy = y + s / 2;

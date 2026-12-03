@@ -45,8 +45,6 @@ const STYLES = [
   {id:'mosaic', name:'马赛克瓷砖', cell:9, n:5, desc:'带缝的圆角方砖，六个平色调。'},
   {id:'braille', name:'盲文点阵', cell:9, n:9, desc:'2×4 盲文格，越亮点亮得越多。'},
   {id:'dots', name:'点数密度', cell:9, n:6, desc:'一格放 1 到 5 个点，越亮点越多。'},
-  {id:'sextant', name:'六分块', cell:10, n:7, desc:'每格切成 2×3 个小方块，越亮填得越多；从这一格朝光的一侧先填，侧身、抬翅时方向跟着转。'},
-  {id:'octant', name:'八分格', cell:11, n:9, desc:'每格 2×4 个小方块，比六分块细一档，同样从朝光的一侧先填。'},
   {id:'star', name:'放射', cell:11, n:7, desc:'一格一个中心点，越亮辐条越多、越粗：· + ✱ ✳ ✷ ✹。'},
   {id:'engrave', name:'随形线', cell:8, n:5, desc:'线横着跨过身体，背越高线越弯，像铜版画的刻线；越亮线越粗。'},
 ];
@@ -260,7 +258,7 @@ function render(p) {
   if (st.id === 'engrave') engraveLines(ctx, LX, LY, s / 2, s / 4, s / 4, hgt, bxs, ins, val, Math.max(5, s * 1.25), s);
 }
 
-/* ---------- glyphs: ten families with a real range of light and dark, drawn as shapes ----------
+/* ---------- glyphs: eight families with a real range of light and dark, drawn as shapes ----------
    Each varies how much of a cell is inked, and the colour climbs a grey-to-white ramp with the light,
    so form and lighting read. (The old flat families, which could only switch a stroke or two on and
    off, were dropped: 四分块, 骰子, 八卦, 水纹, 箭头, 汉字.) Brighter is denser and paler, as before. */
@@ -312,24 +310,6 @@ function blockPattern(ctx, lv, ci) {
   }
   return p;
 }
-// Which way a cell's lit side faces: the surface normal's tilt, plus a little of the light itself so a
-// flat patch (and the legend) still knows.
-function litDir(c) {
-  const gx = c.gx || 0, gy = c.gy || 0, l = Math.hypot(gx, gy, 1);
-  const dx = -gx / l * 3 + light.x * 0.55, dy = -gy / l * 3 + light.y * 0.55, m = Math.hypot(dx, dy) || 1;
-  return [dx / m, dy / m];
-}
-// 六分块 (2×3) and 八分格 (2×4): the cell's small blocks, filled lit side first
-function subFill(ctx, x, y, s, rows, n, dx, dy) {
-  const order = [];
-  for (let r = 0; r < rows; r++) for (let q = 0; q < 2; q++)
-    order.push([((q + 0.5) / 2 - 0.5) * dx + ((r + 0.5) / rows - 0.5) * dy + 1e-3 * (q + 2 * r), q, r]);
-  order.sort((a, b) => b[0] - a[0]);
-  const gw = s * 0.06, cw = s / 2, ch = s / rows;
-  ctx.beginPath();
-  for (let k = 0; k < n; k++) { const [, q, r] = order[k]; ctx.rect(x + q * cw + gw / 2, y + r * ch + gw / 2, cw - gw, ch - gw); }
-  ctx.fill();
-}
 const RAYS = [0, 4, 6, 8, 10, 12];                                       // · + ✱ ✳ ✷ ✹
 // c: {bg, edge, ci (shade 0..NS, −1 a highlight)}; level: 1..n−1 from the shade, dithered
 function draw(ctx, id, x, y, s, level, c) {
@@ -364,12 +344,6 @@ function draw(ctx, id, x, y, s, level, c) {
     ctx.beginPath();
     for (let k = 0; k < n; k++) { const [u, v] = BRAILLE[k]; ctx.moveTo(x + u * s + r, y + v * s); ctx.arc(x + u * s, y + v * s, r, 0, 6.2832); }
     ctx.fill();
-  } else if (id === 'sextant' || id === 'octant') {
-    // 2×3 or 2×4 small blocks, more of them where brighter, the lit side first
-    if (c.bg) { ctx.fillRect(x + s * 0.4, y + s * 0.4, s * 0.2, s * 0.2); return; }
-    const rows = id === 'sextant' ? 3 : 4, N = 2 * rows, tt = c.edge ? t * 0.45 : t, bay = c.bay === undefined ? 0.5 : c.bay;
-    const [dx, dy] = litDir(c);
-    subFill(ctx, x, y, s, rows, Math.max(1, Math.min(N, Math.floor(tt * N + bay))), dx, dy);
   } else if (id === 'star') {
     // a centre dot; more spokes, then heavier ones, where brighter
     const cx = x + s / 2, cy = y + s / 2;
@@ -485,8 +459,7 @@ function setStyle(i) {
 }
 sw.addEventListener('click', () => setStyle((styleIdx + 1) % STYLES.length));
 addEventListener('keydown', e => {
-  const k = +e.key; if (k >= 1 && k <= 9) setStyle(k - 1);
-  if (e.key === '0') setStyle(9);
+  const k = +e.key; if (k >= 1 && k <= STYLES.length) setStyle(k - 1);
 });
 addEventListener('resize', size);
 const th = document.getElementById('th'), thi = document.getElementById('thi');
